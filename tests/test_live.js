@@ -964,6 +964,16 @@ async function runTests() {
       const firstId = session.getActiveDocId();
       assert.strictEqual(firstId, 10);
       assert.strictEqual(env.docs.find((d) => d.id === firstId).active, true, "view.switchWindows must activate new revision");
+      assert.strictEqual(
+        env.calls.some((c) => c.tool === "get_text" && c.args.doc === firstId),
+        true,
+        "initial open must still capture text baseline"
+      );
+      assert.strictEqual(
+        env.calls.some((c) => c.tool === "execute" && c.args.command === "edit.undoHistory" && c.args.doc === firstId),
+        true,
+        "initial open must still capture undo baseline"
+      );
 
       env.calls.length = 0;
       revText = "Revision two text.";
@@ -975,7 +985,23 @@ async function runTests() {
       const openIdx = env.calls.findIndex((c) => c.tool === "open_document");
       const switchIdx = env.calls.findIndex((c) => c.tool === "execute" && c.args.command === "view.switchWindows" && c.args.params.id === secondId);
       const closeIdx = env.calls.findIndex((c) => c.tool === "execute" && c.args.command === "file.closeDocument");
+      const newGetTextIdx = env.calls.findIndex((c) => c.tool === "get_text" && c.args.doc === secondId);
+      const newUndoIdx = env.calls.findIndex((c) => c.tool === "execute" && c.args.command === "edit.undoHistory" && c.args.doc === secondId);
       assert.ok(openIdx !== -1 && switchIdx > openIdx && closeIdx > switchIdx, "open -> activate/verify -> close previous ordering must hold");
+      assert.strictEqual(
+        env.calls.slice(switchIdx + 1, closeIdx).some((c) => c.tool === "list_documents"),
+        false,
+        "must not issue an extra list_documents call between view.switchWindows and file.closeDocument when switch response contains documents"
+      );
+      assert.strictEqual(
+        env.calls.slice(switchIdx + 1, closeIdx).length,
+        0,
+        "file.closeDocument must immediately follow view.switchWindows when switch response contains documents"
+      );
+      assert.ok(
+        newGetTextIdx > closeIdx && newUndoIdx > closeIdx,
+        "baseline capture (get_text and edit.undoHistory) for the new doc must happen after file.closeDocument of the previous doc"
+      );
       assert.deepStrictEqual(env.calls[closeIdx].args.params, { id: firstId, force: true });
 
       const closeCalls = env.calls.filter((c) => c.tool === "execute" && c.args.command === "file.closeDocument");
@@ -1980,6 +2006,221 @@ async function runTests() {
       assert.deepStrictEqual(watchEvents[2], ["chapters/ch1.md"]);
 
       await watchSession.close();
+    });
+
+    await check("patch sync opens/closes no windows, reload defers baseline past close with switch fallbacks, and tolerates close or baseline failures", async () => {
+      const projDir = makeProjectFixture(tmpDir, "proj-reload-window-ux");
+      const stagingRoot = path.join(tmpDir, "staging-reload-window-ux");
+
+      // 1) Patch sync makes zero open_document / file.closeDocument calls; direct-active reload closes previous before baseline
+      const patchEnv = createFakeWordcraftEnvironment({
+        initialDocs: [{ id: 1, path: "/home/user/notes.docx", dirty: false, active: true }]
+      });
+      let patchBlocks = [paraXml("Intro heading.", "Heading1"), paraXml("Original sentence.")];
+      const patchSession = await live.startLiveSession({
+        targetArg: projDir,
+        stagingRootDir: stagingRoot,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "ux-patch-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes(patchBlocks)); },
+        startWordcraftSessionFn: patchEnv.startWordcraftSessionFn,
+        log: () => {},
+        warn: () => {}
+      });
+      const patchDocId = patchSession.getActiveDocId();
+
+      patchEnv.calls.length = 0;
+      patchBlocks = [paraXml("Intro heading.", "Heading1"), paraXml("Updated sentence in place.")];
+      const patchRes = await patchSession.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(patchRes.action, "patch");
+      assert.strictEqual(patchSession.getActiveDocId(), patchDocId);
+      assert.strictEqual(patchEnv.calls.some((c) => c.tool === "open_document"), false, "patch sync must make no open_document calls");
+      assert.strictEqual(
+        patchEnv.calls.some((c) => c.tool === "execute" && c.args.command === "file.closeDocument"),
+        false,
+        "patch sync must make no file.closeDocument calls"
+      );
+
+      patchEnv.calls.length = 0;
+      patchBlocks = patchBlocks.concat(["<w:tbl><w:tr><w:tc>" + paraXml("Cell") + "</w:tc></w:tr></w:tbl>"]);
+      const directReloadRes = await patchSession.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(directReloadRes.action, "reload");
+      const reloadedId = patchSession.getActiveDocId();
+      assert.notStrictEqual(reloadedId, patchDocId);
+      const dOpenIdx = patchEnv.calls.findIndex((c) => c.tool === "open_document");
+      const dCloseIdx = patchEnv.calls.findIndex((c) => c.tool === "execute" && c.args.command === "file.closeDocument");
+      const dTextIdx = patchEnv.calls.findIndex((c) => c.tool === "get_text" && c.args.doc === reloadedId);
+      const dUndoIdx = patchEnv.calls.findIndex((c) => c.tool === "execute" && c.args.command === "edit.undoHistory" && c.args.doc === reloadedId);
+      assert.ok(dOpenIdx !== -1 && dCloseIdx > dOpenIdx && dTextIdx > dCloseIdx && dUndoIdx > dCloseIdx);
+      assert.strictEqual(
+        patchEnv.calls.some((c) => c.tool === "execute" && c.args.command === "view.switchWindows"),
+        false,
+        "already-active open must not call view.switchWindows"
+      );
+      await patchSession.close();
+
+      // 2) view.switchWindows fallback when response lacks documents list, and path-less documents snapshot support
+      let switchMode = "no-docs";
+      const fbEnv = createFakeWordcraftEnvironment({
+        openLeavesInactive: true,
+        initialDocs: [{ id: 1, path: "/home/user/notes.docx", dirty: false, active: true }]
+      });
+      const rawFbExecute = fbEnv.client.execute;
+      fbEnv.client.execute = async (command, params, reqOpts) => {
+        const res = await rawFbExecute(command, params, reqOpts);
+        if (command === "view.switchWindows" && !res.isError) {
+          if (switchMode === "no-docs") {
+            return { isError: false, text: JSON.stringify({ ok: true }), json: { ok: true }, content: [] };
+          }
+          if (switchMode === "pathless-docs" && res.json && Array.isArray(res.json.documents)) {
+            const stripped = res.json.documents.map(({ id, title, dirty, active }) => ({ id, title, dirty, active }));
+            return { isError: false, text: JSON.stringify({ documents: stripped }), json: { documents: stripped }, content: [] };
+          }
+        }
+        return res;
+      };
+      let fbText = "Fallback rev 1.";
+      const fbSession = await live.startLiveSession({
+        targetArg: projDir,
+        stagingRootDir: stagingRoot,
+        reloadOnly: true,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "ux-fallback-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml(fbText)])); },
+        startWordcraftSessionFn: fbEnv.startWordcraftSessionFn,
+        log: () => {},
+        warn: () => {}
+      });
+      const fbDoc1 = fbSession.getActiveDocId();
+
+      fbEnv.calls.length = 0;
+      fbText = "Fallback rev 2.";
+      const fbRes1 = await fbSession.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(fbRes1.action, "reload");
+      const fbDoc2 = fbSession.getActiveDocId();
+      const fbSwitchIdx = fbEnv.calls.findIndex((c) => c.tool === "execute" && c.args.command === "view.switchWindows" && c.args.params.id === fbDoc2);
+      const fbCloseIdx = fbEnv.calls.findIndex((c) => c.tool === "execute" && c.args.command === "file.closeDocument");
+      const fbTextIdx = fbEnv.calls.findIndex((c) => c.tool === "get_text" && c.args.doc === fbDoc2);
+      const fbUndoIdx = fbEnv.calls.findIndex((c) => c.tool === "execute" && c.args.command === "edit.undoHistory" && c.args.doc === fbDoc2);
+      assert.ok(fbSwitchIdx !== -1 && fbCloseIdx > fbSwitchIdx && fbTextIdx > fbCloseIdx && fbUndoIdx > fbCloseIdx);
+      assert.strictEqual(
+        fbEnv.calls.slice(fbSwitchIdx + 1, fbCloseIdx).some((c) => c.tool === "list_documents"),
+        true,
+        "must fall back to list_documents when view.switchWindows response has no documents list"
+      );
+      assert.strictEqual(fbEnv.docs.some((d) => d.id === fbDoc1), false);
+
+      switchMode = "pathless-docs";
+      fbEnv.calls.length = 0;
+      fbText = "Fallback rev 3.";
+      const fbRes2 = await fbSession.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(fbRes2.action, "reload");
+      const fbDoc3 = fbSession.getActiveDocId();
+      const plSwitchIdx = fbEnv.calls.findIndex((c) => c.tool === "execute" && c.args.command === "view.switchWindows" && c.args.params.id === fbDoc3);
+      const plCloseIdx = fbEnv.calls.findIndex((c) => c.tool === "execute" && c.args.command === "file.closeDocument");
+      assert.ok(plSwitchIdx !== -1 && plCloseIdx === plSwitchIdx + 1, "path-less switch snapshot must verify active and close previous without extra list_documents");
+      assert.strictEqual(fbEnv.docs.some((d) => d.id === fbDoc2), false);
+      await fbSession.close();
+
+      // 3) Previous-doc close failure still captures new doc baseline; baseline failure after close does not lose active doc
+      let failCloseOnce = false;
+      let baselineMode = "ok";
+      const errEnv = createFakeWordcraftEnvironment();
+      const rawErrExecute = errEnv.client.execute;
+      errEnv.client.execute = async (command, params, reqOpts) => {
+        if (command === "file.closeDocument" && failCloseOnce) {
+          failCloseOnce = false;
+          return { isError: true, text: "simulated close failure", json: null, content: [] };
+        }
+        return rawErrExecute(command, params, reqOpts);
+      };
+      const rawErrGetText = errEnv.client.getText;
+      let baselineErrorDocId = null;
+      errEnv.client.getText = async (reqOpts) => {
+        if (baselineMode === "tool-error" && reqOpts && reqOpts.doc !== baselineErrorDocId) {
+          return { isError: true, text: "get_text failed", json: null, content: [] };
+        }
+        if (baselineMode === "throw") {
+          throw new Error("simulated baseline rpc failure");
+        }
+        return rawErrGetText(reqOpts);
+      };
+
+      const dirtySignals = [];
+      let errText = "Error tolerance rev 1.";
+      const errSession = await live.startLiveSession({
+        targetArg: projDir,
+        stagingRootDir: stagingRoot,
+        reloadOnly: true,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "ux-tolerance-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml(errText)])); },
+        startWordcraftSessionFn: errEnv.startWordcraftSessionFn,
+        onDirtyBuffer: async (info) => {
+          dirtySignals.push(info.reasons);
+          return "discard";
+        },
+        log: () => {},
+        warn: () => {}
+      });
+      const errDoc1 = errSession.getActiveDocId();
+
+      failCloseOnce = true;
+      errText = "Error tolerance rev 2.";
+      const closeFailReload = await errSession.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(closeFailReload.action, "reload");
+      const errDoc2 = errSession.getActiveDocId();
+      assert.notStrictEqual(errDoc2, errDoc1);
+      assert.strictEqual(errEnv.docs.some((d) => d.id === errDoc1), true, "simulated failed close leaves previous doc open");
+
+      // Prove baseline was captured from errDoc2 despite failed close of errDoc1 (even with dirty: false)
+      const doc2Obj = errEnv.docs.find((d) => d.id === errDoc2);
+      doc2Obj.text = "Mutated directly without dirty flag.";
+      doc2Obj.undoDepth = 1;
+      doc2Obj.dirty = false;
+      baselineErrorDocId = errDoc2;
+      baselineMode = "tool-error";
+      errText = "Error tolerance rev 3.";
+      const toolErrReload = await errSession.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(toolErrReload.action, "reload");
+      assert.strictEqual(dirtySignals.length, 1, "baseline from errDoc2 must detect direct edit");
+      assert.ok(dirtySignals[0].includes("content-modified") && dirtySignals[0].includes("undo-history-changed"));
+      const errDoc3 = errSession.getActiveDocId();
+      assert.notStrictEqual(errDoc3, errDoc2);
+      assert.strictEqual(errEnv.docs.some((d) => d.id === errDoc2), false, "errDoc2 must be closed after explicit discard reload");
+
+      // Baseline capture throwing a non-disconnect error after close must not lose the new active document
+      baselineMode = "ok";
+      errText = "Error tolerance rev 4.";
+      const rawErrGetTextBeforeThrow = errEnv.client.getText;
+      errEnv.client.getText = async (reqOpts) => {
+        if (reqOpts && reqOpts.doc !== errDoc3) {
+          throw new Error("simulated post-close baseline error");
+        }
+        return rawErrGetTextBeforeThrow(reqOpts);
+      };
+      const throwBaselineReload = await errSession.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(throwBaselineReload.action, "reload");
+      const errDoc4 = errSession.getActiveDocId();
+      assert.notStrictEqual(errDoc4, errDoc3);
+      assert.strictEqual(errEnv.docs.some((d) => d.id === errDoc3), false, "errDoc3 must still be closed before baseline error");
+
+      errEnv.client.getText = rawErrGetText;
+      const errClose = await errSession.close({ reason: "SIGINT" });
+      assert.strictEqual(errClose.preservedUserEdits, false);
+      assert.strictEqual(errEnv.docs.some((d) => d.id === errDoc4), false, "new active doc must close cleanly on exit");
     });
 
     console.log("\nAll " + passed + " live preview tests passed!");
