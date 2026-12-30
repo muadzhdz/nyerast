@@ -944,10 +944,12 @@ function runHostSyncUninstallTests() {
     }
 
     const setup = require("../lib/setup");
-    const dockerArgs = setup.buildDockerArgs("/tmp/doc");
+    const dockerArgs = setup.buildDockerArgs("/tmp/doc", { platform: "win32" });
     assert.deepStrictEqual(dockerArgs, [
       "run",
       "--rm",
+      "-e",
+      "HOME=/tmp",
       "-v",
       "/tmp/doc:/workspace",
       "ghcr.io/muadzhdz/nyerast",

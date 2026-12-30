@@ -519,11 +519,19 @@ async function runTests() {
       assert.strictEqual(fs.existsSync(path.join(ROOT, "completions/laporan." + ext)), false);
     }
 
-    const dockerArgs = setupMod.buildDockerArgs("/workspace/demo");
+    const dockerArgs = setupMod.buildDockerArgs("/workspace/demo", { platform: "linux", uid: 1000, gid: 1000 });
     assert.ok(dockerArgs.includes("ghcr.io/muadzhdz/nyerast"));
-    const buildDockerArgs = require("../lib/build").buildDockerArgs("/workspace/demo", "build");
+    assert.ok(dockerArgs.join(" ").includes("--user 1000:1000"));
+    assert.ok(dockerArgs.join(" ").includes("-e HOME=/tmp"));
+    const buildDockerArgs = require("../lib/build").buildDockerArgs("/workspace/demo", "build", { platform: "linux", uid: 1000, gid: 1000 });
     assert.ok(buildDockerArgs.includes("ghcr.io/muadzhdz/nyerast"));
     assert.ok(buildDockerArgs.join(" ").includes("/workspace/demo:/workspace"));
+    assert.ok(buildDockerArgs.join(" ").includes("--user 1000:1000"));
+    assert.ok(buildDockerArgs.join(" ").includes("-e HOME=/tmp"));
+    const winDockerArgs = require("../lib/build").buildDockerArgs("/workspace/demo", "build", { platform: "win32", uid: 1000, gid: 1000 });
+    assert.strictEqual(winDockerArgs.includes("--user"), false);
+    const macSetupArgs = setupMod.buildDockerArgs("/workspace/demo", { platform: "darwin", uid: 501, gid: 20 });
+    assert.strictEqual(macSetupArgs.includes("--user"), false);
     assert.strictEqual(fs.existsSync(path.join(ROOT, "templates/flake.nix")), true);
     assert.ok(fs.readFileSync(path.join(ROOT, "templates/flake.nix"), "utf8").includes("pkgs.typst"));
     const setupSource = fs.readFileSync(path.join(ROOT, "lib/setup.js"), "utf8");
