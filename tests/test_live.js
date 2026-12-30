@@ -1509,6 +1509,117 @@ async function runTests() {
       assert.strictEqual(partialEnv.docs.some((d) => d.id === 3), false, "doc 3 must close cleanly on shutdown");
     });
 
+    await check("ownership tracking fails closed, rejects untitled IDs, normalizes Windows extended paths, and cleans up failed activation", async () => {
+      assert.strictEqual(
+        live.canonicalComparePath("\\\\?\\C:\\Users\\runneradmin\\Temp\\Document-r1.docx", { platform: "win32" }),
+        live.canonicalComparePath("C:\\Users\\RUNNERADMIN\\Temp\\Document-r1.docx", { platform: "win32" })
+      );
+      assert.strictEqual(
+        live.canonicalComparePath("\\\\?\\UNC\\server\\share\\doc.docx", { platform: "win32" }),
+        live.canonicalComparePath("\\\\server\\share\\doc.docx", { platform: "win32" })
+      );
+
+      const ownedIds = new Set([10]);
+      const ownedPaths = new Map([[10, path.join(tmpDir, "Document-r1.docx")]]);
+      assert.strictEqual(
+        live.isTrackedStagingDoc({ id: 10, path: null, dirty: true, active: true }, ownedIds, ownedPaths),
+        false,
+        "untitled doc with recycled id must NEVER match tracked staging doc"
+      );
+
+      const closeEnv = createFakeWordcraftEnvironment({
+        initialDocs: [{ id: 10, path: path.join(tmpDir, "Document-r1.docx"), dirty: false, active: true }]
+      });
+      const failListClient = Object.assign({}, closeEnv.client, {
+        listDocuments: async () => ({ isError: true, text: "list failed", json: null, content: [] })
+      });
+      const failCloseRes = await live.closeTrackedStagingDoc(failListClient, 10, {
+        ownedDocIds: new Set([10]),
+        ownedDocPaths: new Map([[10, path.join(tmpDir, "Document-r1.docx")]]),
+        userEditedDocIds: new Set(),
+        userEditedReasons: new Map(),
+        activeDocId: 10,
+        activeStagingPath: path.join(tmpDir, "Document-r1.docx")
+      });
+      assert.strictEqual(failCloseRes.closed, false);
+      assert.strictEqual(failCloseRes.reason, "list-unavailable");
+      assert.strictEqual(
+        closeEnv.calls.some((c) => c.tool === "execute" && c.args.command === "file.closeDocument"),
+        false,
+        "must fail closed and never force-close when list_documents is unavailable"
+      );
+
+      const projDir = makeProjectFixture(tmpDir, "proj-ownership-hardening");
+      const stagingRoot = path.join(tmpDir, "staging-ownership");
+      let switchShouldFail = false;
+      const actEnv = createFakeWordcraftEnvironment({
+        openLeavesInactive: true,
+        initialDocs: [{ id: 1, path: "/home/user/owned-by-user.docx", dirty: false, active: true }]
+      });
+      const rawActExecute = actEnv.client.execute;
+      actEnv.client.execute = async (command, params, reqOpts) => {
+        if (command === "view.switchWindows" && switchShouldFail) {
+          return { isError: false, text: "{}", json: { documents: [] }, content: [] };
+        }
+        return rawActExecute(command, params, reqOpts);
+      };
+      let revText = "Activation v1.";
+      const actSession = await live.startLiveSession({
+        targetArg: projDir,
+        stagingRootDir: stagingRoot,
+        reloadOnly: true,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "act-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml(revText)])); },
+        startWordcraftSessionFn: actEnv.startWordcraftSessionFn,
+        log: () => {},
+        warn: () => {}
+      });
+      const firstId = actSession.getActiveDocId();
+      switchShouldFail = true;
+      revText = "Activation v2 fails switch.";
+      await assert.rejects(
+        () => actSession.syncOnce(["chapters/ch1.md"]),
+        (err) => err.code === "WORDCRAFT_ACTIVATE_FAILED" && /\(id 11\)/.test(err.message)
+      );
+      assert.strictEqual(actSession.getActiveDocId(), firstId);
+      assert.strictEqual(actEnv.docs.some((d) => d.id === 11), false, "failed newly opened staging revision must be closed so no duplicate window leaks");
+      assert.strictEqual(actEnv.docs.some((d) => d.id === 1), true, "user doc must remain untouched");
+      await actSession.close();
+
+      const mismatchEnv = createFakeWordcraftEnvironment({
+        initialDocs: [{ id: 1, path: "/home/user/owned-by-user.docx", dirty: false, active: true }]
+      });
+      mismatchEnv.client.openDocument = async () => ({
+        isError: false,
+        text: JSON.stringify({ id: 1, path: "/home/user/owned-by-user.docx" }),
+        json: { id: 1, path: "/home/user/owned-by-user.docx" },
+        content: []
+      });
+      await assert.rejects(
+        () => live.startLiveSession({
+          targetArg: projDir,
+          stagingRootDir: stagingRoot,
+          skipInstallCheck: true,
+          stateFile: path.join(tmpDir, "mismatch-state.json"),
+          wordcraftConfigDirs: [],
+          listProcessesFn: () => [],
+          probeFn: async () => false,
+          watch: false,
+          buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml("Mismatch test")])); },
+          startWordcraftSessionFn: mismatchEnv.startWordcraftSessionFn,
+          log: () => {},
+          warn: () => {}
+        }),
+        (err) => err.code === "WORDCRAFT_OPEN_VERIFY_FAILED"
+      );
+      assert.strictEqual(mismatchEnv.docs.some((d) => d.id === 1), true, "mismatched user doc must never be adopted or closed");
+    });
+
     console.log("\nAll " + passed + " live preview tests passed!");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
