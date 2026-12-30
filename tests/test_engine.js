@@ -1369,6 +1369,137 @@ async function runTests() {
     assert.ok(cleanedCodexToml.includes("# User Codex config"), "Codex TOML comments must survive uninstall");
     console.log("  ✔ [Audit] Security hardening, symlink guards, Windows viewer, clean --help, and Codex CLI sync/uninstall passed");
 
+    // Live foundation PR 1: DOCX-only build path, caller-provided staging/outputPath, atomic commit, CLI args
+    assert.deepStrictEqual(
+      buildMod.parseBuildCliArgs("build", ["my-doc", "--docx-only", "--output", "stage/live.docx", "--skip-page-numbers"]),
+      { showHelp: false, format: "docx", targetArg: "my-doc", outputPath: "stage/live.docx", docker: false, skipPageNumbers: true }
+    );
+    assert.deepStrictEqual(
+      buildMod.parseBuildCliArgs("docx", ["-o", "/tmp/out.docx", "my-doc"]),
+      { showHelp: false, format: "docx", targetArg: "my-doc", outputPath: "/tmp/out.docx", docker: false, skipPageNumbers: false }
+    );
+    assert.deepStrictEqual(
+      buildMod.parseBuildCliArgs("docx", ["--output=nested/a.docx"]),
+      { showHelp: false, format: "docx", targetArg: null, outputPath: "nested/a.docx", docker: false, skipPageNumbers: false }
+    );
+    assert.ok(buildMod.parseBuildCliArgs("build", ["--output", "x.docx"]).error, "--output on build without --docx-only must fail");
+    assert.ok(buildMod.parseBuildCliArgs("build", ["--skip-page-numbers"]).error, "--skip-page-numbers on build without --docx-only must fail");
+    assert.ok(buildMod.parseBuildCliArgs("pdf", ["--docx-only"]).error, "--docx-only on pdf must fail");
+    assert.ok(buildMod.parseBuildCliArgs("docx", ["--output"]).error, "missing --output value must fail");
+    assert.ok(buildMod.parseBuildCliArgs("docx", ["--output", "a.docx", "--docker"]).error, "--output with --docker must fail");
+    assert.ok(buildMod.parseBuildCliArgs("build", ["dir1", "dir2"]).error, "extra positional arg must fail");
+    assert.strictEqual(buildMod.parseBuildCliArgs("build", ["--help"]).showHelp, true);
+    assert.strictEqual(runCli(["build", "--help"]).status, 0);
+    assert.ok(runCli(["build", "--help"]).stdout.includes("--docx-only"));
+    assert.strictEqual(runCli(["build", "--output", "x.docx"]).status, 1);
+
+    const resolveBaseDir = path.join(tmpRoot, "resolve-docx-out");
+    fs.mkdirSync(resolveBaseDir, { recursive: true });
+    assert.strictEqual(
+      buildMod.resolveDocxOutputPath(resolveBaseDir, "Document", { outputPath: "sub/staged.docx", cwd: resolveBaseDir }),
+      path.join(resolveBaseDir, "sub", "staged.docx")
+    );
+    assert.throws(
+      () => buildMod.resolveDocxOutputPath(resolveBaseDir, "Document", { outputPath: "a.docx", outputDir: resolveBaseDir }),
+      /Cannot specify both/
+    );
+    assert.throws(() => buildMod.resolveDocxOutputPath(resolveBaseDir, "Document", { outputPath: "" }), /Invalid outputPath/);
+    assert.throws(() => buildMod.resolveDocxOutputPath(resolveBaseDir, "Document", { outputPath: "sub/" }), /not a directory/);
+    assert.throws(() => buildMod.resolveDocxOutputPath(resolveBaseDir, "Document", { outputPath: resolveBaseDir }), /not a directory/);
+    const symDest = path.join(resolveBaseDir, "link.docx");
+    const symTarget = path.join(resolveBaseDir, "real.docx");
+    fs.writeFileSync(symTarget, "keep", "utf8");
+    if (trySymlink(symTarget, symDest)) {
+      assert.throws(() => buildMod.resolveDocxOutputPath(resolveBaseDir, "Document", { outputPath: symDest }), /symbolic link/i);
+    }
+
+    const staging = buildMod.createDocxStaging({ rootDir: tmpRoot, stem: "Thesis" });
+    try {
+      assert.strictEqual(staging.currentPath(), null);
+      assert.strictEqual(staging.revision(), 0);
+      const r1 = staging.nextPath();
+      const r2 = staging.nextPath();
+      const r3 = staging.nextPath();
+      assert.strictEqual(path.basename(r1), "Thesis-r1.docx");
+      assert.strictEqual(path.basename(r2), "Thesis-r2.docx");
+      assert.strictEqual(path.basename(r3), "Thesis-r3.docx");
+      assert.strictEqual(staging.currentPath(), r3);
+      assert.strictEqual(staging.revision(), 3);
+      fs.writeFileSync(r1, "v1", "utf8");
+      fs.writeFileSync(r2, "v2", "utf8");
+      fs.writeFileSync(r3, "v3", "utf8");
+      const pruned = staging.prune(1);
+      assert.deepStrictEqual(pruned, [r1, r2]);
+      assert.strictEqual(fs.existsSync(r1), false);
+      assert.strictEqual(fs.existsSync(r2), false);
+      assert.strictEqual(fs.existsSync(r3), true);
+    } finally {
+      staging.cleanup();
+    }
+    assert.strictEqual(fs.existsSync(staging.dir), false, "staging.cleanup must remove staging dir");
+
+    if (hasCommand("pandoc")) {
+      const liveSrcDir = path.join(tmpRoot, "live-docx-proj");
+      initMod.initProject({ targetDir: liveSrcDir, preset: "standard", silent: true });
+      const liveStaging = buildMod.createDocxStaging({ rootDir: tmpRoot, stem: "LiveDoc" });
+      try {
+        const stagePath1 = liveStaging.nextPath();
+        const syncRes = buildMod.buildDocx(liveSrcDir, {
+          outputPath: stagePath1,
+          skipPageNumbers: true,
+          silent: true
+        });
+        assert.strictEqual(syncRes.outputPath, stagePath1);
+        assert.strictEqual(fs.existsSync(stagePath1), true, "buildDocx must write to caller-provided staging path");
+        assert.ok(fs.statSync(stagePath1).size > 5000);
+        assert.strictEqual(fs.existsSync(path.join(liveSrcDir, "Document.docx")), false, "staged build must not write to workspace");
+        assert.strictEqual(fs.existsSync(path.join(liveSrcDir, "Document.pdf")), false, "DOCX-only build must not emit PDF");
+
+        const stagePath2 = liveStaging.nextPath();
+        const asyncRes = await buildMod.buildDocxAsync(liveSrcDir, {
+          outputPath: stagePath2,
+          skipPageNumbers: true
+        });
+        assert.strictEqual(asyncRes.outputPath, stagePath2);
+        assert.strictEqual(fs.existsSync(stagePath2), true, "buildDocxAsync must write to caller-provided staging path");
+        assert.ok(fs.statSync(stagePath2).size > 5000);
+        assert.strictEqual(
+          fs.readdirSync(liveStaging.dir).some((f) => f.startsWith(".nyerast-stage-")),
+          false,
+          "atomic commit must leave no temp files in staging directory"
+        );
+
+        const cliStagePath = path.join(tmpRoot, "cli-stage-nested", "custom-live.docx");
+        const cliDocxOnly = runCli(["build", liveSrcDir, "--docx-only", "--skip-page-numbers", "--output", cliStagePath]);
+        assert.strictEqual(cliDocxOnly.status, 0, cliDocxOnly.stderr);
+        assert.strictEqual(fs.existsSync(cliStagePath), true, "nyerast build --docx-only --output must write target DOCX");
+        assert.strictEqual(fs.existsSync(path.join(liveSrcDir, "Document.pdf")), false, "nyerast build --docx-only must not create PDF");
+
+        if (process.platform !== "win32") {
+          const noTypstBin = path.join(tmpRoot, "no-typst-bin");
+          fs.mkdirSync(noTypstBin, { recursive: true });
+          const pandocPath = (spawnSync("which", ["pandoc"], { encoding: "utf8" }).stdout || "").trim();
+          const pyName = buildMod.getPythonCommand();
+          const pyPath = (spawnSync("which", [pyName], { encoding: "utf8" }).stdout || "").trim();
+          if (pandocPath && pyPath && trySymlink(pandocPath, path.join(noTypstBin, "pandoc")) && trySymlink(pyPath, path.join(noTypstBin, pyName))) {
+            const noTypstOut = liveStaging.nextPath();
+            const noTypstRes = spawnSync(
+              process.execPath,
+              [path.join(ROOT, "bin/nyerast.js"), "build", liveSrcDir, "--docx-only", "--skip-page-numbers", "--output", noTypstOut],
+              { cwd: ROOT, encoding: "utf8", env: Object.assign({}, process.env, { PATH: noTypstBin }) }
+            );
+            assert.strictEqual(noTypstRes.status, 0, "DOCX-only build must succeed without typst on PATH: " + noTypstRes.stderr);
+            assert.strictEqual(fs.existsSync(noTypstOut), true);
+            assert.ok(fs.statSync(noTypstOut).size > 5000);
+          }
+        }
+      } finally {
+        liveStaging.cleanup();
+      }
+    }
+    assert.strictEqual(buildMod.findMissingTools("docx").includes("typst"), false, "DOCX-only toolchain check must never require typst");
+    console.log("  ✔ [Live PR1] DOCX-only build path, caller staging outputPath, and atomic commit passed");
+
     console.log("\nAll Nyerast engine and CLI tests passed!");
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });

@@ -210,17 +210,7 @@ switch (command) {
   case "build":
   case "pdf":
   case "docx": {
-    const subArgs = args.slice(1);
-    if (subArgs.includes("-h") || subArgs.includes("--help")) {
-      console.log("Usage: nyerast " + command + " [dir] [--docker]");
-      process.exit(0);
-    }
-    const unknownFlag = subArgs.find((a) => a.startsWith("-") && a !== "--docker");
-    if (unknownFlag) {
-      console.error("Unknown option for " + command + ": " + unknownFlag);
-      process.exit(1);
-    }
-    process.exit(runBuildCli(command === "build" ? "all" : command, subArgs));
+    process.exit(runBuildCli(command === "build" ? "all" : command, args.slice(1)));
     break;
   }
   case "view": {
