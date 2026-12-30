@@ -37,7 +37,7 @@ jobs:
       - name: Run OOXML Diff Tests
         run: node tests/test_docx_diff.js
 
-      - name: Run WordCraft MCP Client Tests
+      - name: Run WordCraft Control Protocol Tests
         run: node tests/test_wordcraft.js
 
       - name: Run Live Preview Tests
@@ -149,7 +149,7 @@ jobs:
         run: node tests/test_engine.js
       - name: Run OOXML Diff Tests
         run: node tests/test_docx_diff.js
-      - name: Run WordCraft MCP Client Tests
+      - name: Run WordCraft Control Protocol Tests
         run: node tests/test_wordcraft.js
       - name: Run Live Preview Tests
         run: node tests/test_live.js
