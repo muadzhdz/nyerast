@@ -2863,6 +2863,161 @@ async function runTests() {
       assert.strictEqual(live.isProcessAlive(-1), false);
     });
 
+
+    await check("continuous session starts empty, patches micro-stages in one window, resyncs held, builds final open", async () => {
+      const projDir = path.join(tmpDir, "proj-continuous-empty");
+      fs.mkdirSync(projDir, { recursive: true });
+      const env = createFakeWordcraftEnvironment();
+      let blocks = [paraXml("Untitled", "Heading1"), paraXml("Start writing here.")];
+      const events = [];
+      const session = await live.startLiveSession({
+        targetArg: projDir,
+        stagingRootDir: path.join(tmpDir, "staging-continuous"),
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "continuous-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes(blocks)); },
+        buildFinalFn: async () => ({ docx: { outputPath: path.join(projDir, "Document.docx") }, pdf: { outputPath: path.join(projDir, "Document.pdf") } }),
+        startWordcraftSessionFn: env.startWordcraftSessionFn,
+        onHeldChange: async () => "hold",
+        onEvent: (e) => events.push(e.type),
+        log: () => {},
+        warn: () => {}
+      });
+      assert.ok(session.scaffoldCreated.includes("metadata.yml"), "empty project gets minimal metadata");
+      assert.ok(session.scaffoldCreated.includes("chapters/01-start.md"), "empty project gets a starter chapter");
+      assert.ok(session.scaffoldCreated.includes("cover.md"), "empty project gets a cover scaffold");
+      assert.ok(fs.existsSync(path.join(projDir, "references.bib")));
+      const docId = session.getActiveDocId();
+      const opensBefore = env.calls.filter((c) => c.tool === "open_document").length;
+      // Micro-stages: cover, contents, chapter, bibliography entry.
+      const stages = [
+        [paraXml("My Thesis", "Heading1"), paraXml("Start writing here.")],
+        [paraXml("My Thesis", "Heading1"), paraXml("Contents"), paraXml("Start writing here.")],
+        [paraXml("My Thesis", "Heading1"), paraXml("Contents"), paraXml("Chapter one body text.")],
+        [paraXml("My Thesis", "Heading1"), paraXml("Contents"), paraXml("Chapter one body text."), paraXml("Knuth, D. E. (1984). The TeXbook.", "Bibliography")]
+      ];
+      for (const stage of stages) {
+        blocks = stage;
+        const res = await session.syncOnce(["chapters/01-start.md"]);
+        assert.strictEqual(res.action, "patch", "micro-stage patches in place: " + JSON.stringify(res));
+        assert.strictEqual(session.getActiveDocId(), docId, "same staging document throughout");
+      }
+      assert.strictEqual(env.calls.filter((c) => c.tool === "open_document").length, opensBefore,
+        "micro-stages opened no new window");
+      assert.ok(session.getPatchCount() >= stages.length);
+      assert.strictEqual(session.getHeldState(), null);
+
+      blocks = stages[3].concat([paraXml("Appendix note.")]);
+      assert.strictEqual((await session.syncOnce(["chapters/01-start.md"])).action, "patch");
+      const final = await session.buildFinal();
+      assert.ok(final.docx.outputPath.endsWith("Document.docx"));
+      assert.strictEqual(session.isClosed(), false, "final build keeps the window open");
+      assert.strictEqual(session.getActiveDocId(), docId);
+      assert.ok(events.includes("final-build"));
+      await session.close();
+    });
+
+    await check("held change resyncs after validation and blocks on document drift", async () => {
+      const projDir = makeProjectFixture(tmpDir, "proj-held-resync");
+      const env = createFakeWordcraftEnvironment();
+      let blocks = [paraXml("Held Title", "Heading1"), paraXml("Original body.")];
+      let styles = STYLES;
+      const session = await live.startLiveSession({
+        targetArg: projDir,
+        stagingRootDir: path.join(tmpDir, "staging-held-resync"),
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "held-resync-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => {
+          fs.writeFileSync(opts.outputPath, buildDocxBytes(blocks, { styles }));
+        },
+        startWordcraftSessionFn: env.startWordcraftSessionFn,
+        onHeldChange: async () => "hold",
+        onDirtyBuffer: async () => "keep",
+        log: () => {},
+        warn: () => {}
+      });
+      const docId = session.getActiveDocId();
+      // Style-definition change: held, window untouched.
+      styles = STYLES.replace('w:styleId="Normal"', 'w:styleId="Normal" w:default="1"');
+      blocks = [paraXml("Held Title", "Heading1"), paraXml("Revised body.")];
+      const held = await session.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(held.action, "held", "style change is held: " + JSON.stringify(held));
+      const heldState = session.getHeldState();
+      assert.ok(heldState && heldState.fingerprint && heldState.docHash,
+        "held state records fingerprint and document hash");
+      assert.strictEqual(session.getActiveDocId(), docId);
+      // Fix the source back to a patchable change: validated resync,
+      // same window, held cleared.
+      styles = STYLES;
+      const resynced = await session.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(resynced.action, "patch", "held resync patches in place: " + JSON.stringify(resynced));
+      assert.strictEqual(session.getHeldState(), null, "held state cleared after resync");
+      assert.strictEqual(session.getActiveDocId(), docId);
+      // Drift: hold again, then edit directly in WordCraft. The next
+      // save must not patch over the drifted document.
+      styles = STYLES.replace('w:styleId="Normal"', 'w:styleId="Normal" w:default="1"');
+      blocks = [paraXml("Held Title", "Heading1"), paraXml("Second revision.")];
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "held");
+      env.simulateUserEdit(docId, "Held Title\nRevised body. USEREDIT");
+      styles = STYLES;
+      const drifted = await session.syncOnce(["chapters/ch1.md"]);
+      assert.notStrictEqual(drifted.action, "patch", "drifted document is never patched over");
+      assert.strictEqual(env.docs.find((d) => d.id === docId).text.includes("USEREDIT"), true,
+        "user edit survives the held resync attempt");
+      await session.close();
+    });
+
+
+    await check("scaffold never mutates a non-empty project and watchers follow new directories", async () => {
+      const projDir = path.join(tmpDir, "proj-nonempty-no-chapters");
+      fs.mkdirSync(projDir, { recursive: true });
+      fs.writeFileSync(path.join(projDir, "metadata.yml"), 'title: "Mine"\n', "utf8");
+      fs.writeFileSync(path.join(projDir, "manuscript.md"), "# Mine\n", "utf8");
+      assert.deepStrictEqual(live.ensureLiveProjectScaffold(projDir), [],
+        "non-empty project without chapters is left untouched");
+      assert.strictEqual(fs.existsSync(path.join(projDir, "chapters")), false);
+
+      const watchProj = makeProjectFixture(tmpDir, "proj-dynamic-watch");
+      const env = createFakeWordcraftEnvironment();
+      const watchReg = createFakeWatcherRegistry();
+      let blocks = [paraXml("Watch Title", "Heading1"), paraXml("Body.")];
+      const session = await live.startLiveSession({
+        targetArg: watchProj,
+        stagingRootDir: path.join(tmpDir, "staging-dynamic-watch"),
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "dynamic-watch-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watchFn: watchReg.watchFn,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes(blocks)); },
+        startWordcraftSessionFn: env.startWordcraftSessionFn,
+        log: () => {},
+        warn: () => {}
+      });
+      const watchedBefore = watchReg.watchers.map((w) => w.dir);
+      assert.strictEqual(watchedBefore.some((d) => d.endsWith("images")), false);
+      fs.mkdirSync(path.join(watchProj, "images"), { recursive: true });
+      watchReg.emitChange("images", watchProj);
+      assert.strictEqual(
+        watchReg.watchers.some((w) => w.dir.endsWith("images")), true,
+        "directory created mid-session gets its own watcher"
+      );
+      await session.close();
+      const countAfterClose = watchReg.watchers.length;
+      watchReg.emitChange("images", watchProj);
+      assert.strictEqual(watchReg.watchers.length, countAfterClose,
+        "no watcher is added after close");
+    });
+
     console.log("\nAll " + passed + " live preview tests passed!");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
