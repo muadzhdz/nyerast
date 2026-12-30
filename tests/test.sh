@@ -35,7 +35,7 @@ echo "[T2] File structure check"
 for f in cover.md template.typ metadata.yml references.bib reference.docx docx.lua; do
   if [ -f "$TPL_DIR/$f" ]; then pass "$f found ($TPL_DIR)"; else fail "$f missing in $TPL_DIR"; fi
 done
-for f in bin/nyerast.js bin/mcp-server.js lib/build.js lib/preset.js lib/clean.js lib/view.js lib/watch.js; do
+for f in bin/nyerast.js bin/mcp-server.js lib/build.js lib/docx-diff.js lib/wordcraft.js lib/preset.js lib/clean.js lib/view.js lib/watch.js; do
   if [ -f "$f" ]; then pass "$f found (root)"; else fail "$f missing at root"; fi
 done
 if [ -d "$TPL_DIR/chapters" ] && ls "$TPL_DIR/chapters"/*.md &>/dev/null; then
@@ -537,6 +537,18 @@ if node tests/test_engine.js >/dev/null 2>&1; then
   pass "Node.js engine and CLI test suite passed 100% (tests/test_engine.js)"
 else
   fail "Node.js engine and CLI test suite failed"
+fi
+
+if node tests/test_docx_diff.js >/dev/null 2>&1; then
+  pass "OOXML diff unit test suite passed 100% (tests/test_docx_diff.js)"
+else
+  fail "OOXML diff unit test suite failed"
+fi
+
+if node tests/test_wordcraft.js >/dev/null 2>&1; then
+  pass "WordCraft MCP client test suite passed 100% (tests/test_wordcraft.js)"
+else
+  fail "WordCraft MCP client test suite failed"
 fi
 
 if grep -q "shouldIgnoreWatchPath" lib/watch.js && grep -q "escapeYamlStr" lib/init.js; then

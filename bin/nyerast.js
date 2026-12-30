@@ -266,6 +266,8 @@ switch (command) {
   }
   case "test": {
     const engineTestPath = path.join(__dirname, "../tests/test_engine.js");
+    const docxDiffTestPath = path.join(__dirname, "../tests/test_docx_diff.js");
+    const wordcraftTestPath = path.join(__dirname, "../tests/test_wordcraft.js");
     const mcpTestPath = path.join(__dirname, "../tests/test_mcp.js");
     if (!fs.existsSync(engineTestPath) || !fs.existsSync(mcpTestPath)) {
       console.log("Full developer test suite is only included in source checkouts.");
@@ -276,10 +278,18 @@ switch (command) {
       runPythonScript("report-doctor.py", fs.existsSync(bundledTpl) ? [bundledTpl] : [], "Doctor");
       break;
     }
-    const engineProc = spawnSync(process.execPath, [engineTestPath], { stdio: "inherit" });
-    if (engineProc.error || engineProc.status !== 0) exitWithProcess(engineProc, "Engine tests");
-    const mcpProc = spawnSync(process.execPath, [mcpTestPath], { stdio: "inherit" });
-    exitWithProcess(mcpProc, "MCP tests");
+    const suites = [
+      { path: engineTestPath, label: "Engine tests" },
+      { path: docxDiffTestPath, label: "OOXML diff tests", optional: true },
+      { path: wordcraftTestPath, label: "WordCraft client tests", optional: true },
+      { path: mcpTestPath, label: "MCP tests" }
+    ];
+    for (const suite of suites) {
+      if (suite.optional && !fs.existsSync(suite.path)) continue;
+      const proc = spawnSync(process.execPath, [suite.path], { stdio: "inherit" });
+      if (proc.error || proc.status !== 0) exitWithProcess(proc, suite.label);
+    }
+    process.exit(0);
     break;
   }
   case "--version":
