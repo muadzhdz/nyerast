@@ -36,7 +36,7 @@ Prefer native MCP tools whenever available:
 
 When the user asks for live DOCX preview in WordCraft (`nyerast live`, requires optional WordCraft `>= 0.19.0`; details in `references/live.md` and MCP resource `nyerast://docs/live`):
 - **Markdown is the source of truth**: Always edit `chapters/*.md`, `cover.md`, `metadata.yml`, and `references.bib` — never tell the user or an agent to edit the manuscript inside WordCraft.
-- **WordCraft is preview only**: Treat WordCraft strictly as a read-only visual preview window; never click Restore/Discard on its recovery screen and never touch user documents.
+- **WordCraft is preview only**: Treat WordCraft strictly as a read-only visual preview (one WordCraft instance, one staging document; pre-existing user documents stay open untouched in their own windows); never click Restore/Discard on its recovery screen and never touch user documents.
 - **Staging output is not the deliverable**: Live staging files skip final page-number resolution by default and live in temporary storage. Always run `nyerast_build` or `nyerast build` to produce final PDF and DOCX deliverables.
 
 ## Presets, Localization & Output Naming

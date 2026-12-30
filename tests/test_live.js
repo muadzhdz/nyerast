@@ -890,9 +890,9 @@ async function runTests() {
           probeFn: async () => false,
           startWordcraftSessionFn: async () => { orphanLaunches += 1; }
         }),
-        (err) => err.code === "WORDCRAFT_ALREADY_RUNNING" && /will not launch a second WordCraft window/i.test(err.message)
+        (err) => err.code === "WORDCRAFT_ALREADY_RUNNING" && /will not launch a second WordCraft instance/i.test(err.message)
       );
-      assert.strictEqual(orphanLaunches, 0, "must refuse to spawn a second WordCraft window when uncontrollable instance is running");
+      assert.strictEqual(orphanLaunches, 0, "must refuse to spawn a second WordCraft instance when uncontrollable instance is running");
     });
 
     await check("outdated WordCraft (< 0.19.0) and missing WordCraft fail with clear messages", async () => {
@@ -1306,6 +1306,207 @@ async function runTests() {
       const okCycle = await recoverSession.syncOnce(["chapters/ch1.md"]);
       assert.strictEqual(okCycle.action, "patch");
       await recoverSession.close();
+    });
+
+    await check("open -> patch -> patch -> reload -> shutdown force-closes staging doc with no warning, while genuine post-reload user edit is still protected", async () => {
+      const projDir = makeProjectFixture(tmpDir, "proj-patch-reload-shutdown");
+      const userDoc = { id: 2, path: "/home/user/user-doc.docx", dirty: false, active: true, text: "Pre-existing user document." };
+
+      // 1) Clean sequence: open (id 3), patch 1, patch 2, reload (id 4), SIGINT shutdown
+      const cleanEnv = createFakeWordcraftEnvironment({
+        startDocId: 3,
+        initialDocs: [userDoc]
+      });
+      const cleanWarnings = [];
+      const cleanLogs = [];
+      let blocks = [
+        paraXml("LAPORAN AKADEMIK DAN PENELITIAN", "Heading1"),
+        paraXml("Tuliskan latar belakang masalah penelitian di sini.")
+      ];
+
+      const cleanSession = await live.startLiveSession({
+        targetArg: projDir,
+        connect: { host: "127.0.0.1", port: 7987 },
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "seq-clean-state.json"),
+        watch: false,
+        connectWordcraftFn: cleanEnv.connectWordcraftFn,
+        buildDocxFn: async (_dir, opts) => {
+          fs.writeFileSync(opts.outputPath, buildDocxBytes(blocks));
+        },
+        log: (m) => cleanLogs.push(m),
+        warn: (m) => cleanWarnings.push(m)
+      });
+
+      assert.strictEqual(cleanSession.reused, true);
+      assert.strictEqual(cleanSession.getActiveDocId(), 3, "initial staging doc should be id 3 beside user doc id 2");
+
+      // Simulate user window staying active between rounds (as on multi-window desktop)
+      cleanEnv.docs.forEach((d) => { d.active = d.id === 2; });
+
+      // Round 1: sentence change -> granular patch on doc 3
+      blocks = [
+        paraXml("LAPORAN AKADEMIK DAN PENELITIAN", "Heading1"),
+        paraXml("Latar belakang masalah ini ditulis ulang secara live.")
+      ];
+      const r1 = await cleanSession.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(r1.action, "patch");
+      assert.strictEqual(cleanSession.getActiveDocId(), 3);
+      assert.strictEqual(cleanEnv.docs.find((d) => d.id === 3).dirty, true);
+      assert.strictEqual(cleanEnv.docs.find((d) => d.id === 3).undoDepth, 1);
+
+      // Round 2: added paragraph -> granular patch on doc 3
+      blocks = blocks.concat([
+        paraXml("Paragraf tambahan muncul secara real-time di WordCraft.")
+      ]);
+      const r2 = await cleanSession.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(r2.action, "patch");
+      assert.strictEqual(cleanSession.getActiveDocId(), 3);
+      assert.strictEqual(cleanEnv.docs.find((d) => d.id === 3).undoDepth, 2);
+
+      // Round 3: structural/citation change with table/field -> reload to new revision id 4
+      blocks = blocks.concat([
+        "<w:tbl><w:tr><w:tc>" + paraXml("Lamport (1994)") + "</w:tc></w:tr></w:tbl>",
+        paraXml("Sistem penulisan dokumen dibahas oleh Lamport (1994).")
+      ]);
+      const r3 = await cleanSession.syncOnce(["chapters/ch1.md", "references.bib"]);
+      assert.strictEqual(r3.action, "reload");
+      assert.strictEqual(cleanSession.getActiveDocId(), 4, "reload must switch active staging doc to id 4");
+      assert.strictEqual(cleanEnv.docs.some((d) => d.id === 3), false, "superseded staging doc id 3 must be closed");
+      assert.strictEqual(cleanEnv.docs.find((d) => d.id === 4).dirty, false);
+      assert.strictEqual(cleanEnv.docs.find((d) => d.id === 4).undoDepth, 0);
+
+      // Also verify CRLF line-ending differences in get_text do not cause false positives
+      const origGetText = cleanEnv.client.getText;
+      cleanEnv.client.getText = async (opts) => {
+        const res = await origGetText(opts);
+        if (res && res.json && typeof res.json.text === "string") {
+          const crlfText = res.json.text.replace(/\n/g, "\r\n");
+          return Object.assign({}, res, {
+            json: { text: crlfText },
+            text: JSON.stringify({ text: crlfText })
+          });
+        }
+        return res;
+      };
+
+      // Shutdown on SIGINT: staging doc id 4 must force-close with zero warnings
+      const closeRes = await cleanSession.close({ reason: "SIGINT" });
+      assert.strictEqual(closeRes.preservedUserEdits, false);
+      assert.deepStrictEqual(cleanWarnings, [], "no dirty-buffer warning should be emitted when user never edited staging doc");
+      assert.strictEqual(cleanEnv.docs.some((d) => d.id === 4), false, "staging doc id 4 must be closed on SIGINT");
+      assert.strictEqual(cleanEnv.docs.some((d) => d.id === 2), true, "pre-existing user doc id 2 must remain open untouched");
+      assert.strictEqual(cleanEnv.isAppStopped(), false, "reused WordCraft instance must stay running");
+      const forceCloseId4 = cleanEnv.calls.find(
+        (c) => c.tool === "execute" && c.args.command === "file.closeDocument" && c.args.params && c.args.params.id === 4 && c.args.params.force === true
+      );
+      assert.ok(forceCloseId4, "shutdown must call file.closeDocument({ id: 4, force: true })");
+
+      // 2) Same sequence with a genuine direct user edit on reloaded doc id 4 (e.g. stray keystroke 'a')
+      const editedEnv = createFakeWordcraftEnvironment({
+        startDocId: 3,
+        initialDocs: [userDoc]
+      });
+      const editedWarnings = [];
+      let editBlocks = [
+        paraXml("LAPORAN AKADEMIK DAN PENELITIAN", "Heading1"),
+        paraXml("Tuliskan latar belakang masalah penelitian di sini.")
+      ];
+      const editedSession = await live.startLiveSession({
+        targetArg: projDir,
+        connect: { host: "127.0.0.1", port: 7987 },
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "seq-edited-state.json"),
+        watch: false,
+        connectWordcraftFn: editedEnv.connectWordcraftFn,
+        buildDocxFn: async (_dir, opts) => {
+          fs.writeFileSync(opts.outputPath, buildDocxBytes(editBlocks));
+        },
+        log: () => {},
+        warn: (m) => editedWarnings.push(m)
+      });
+
+      editBlocks = [
+        paraXml("LAPORAN AKADEMIK DAN PENELITIAN", "Heading1"),
+        paraXml("Latar belakang masalah ini ditulis ulang secara live.")
+      ];
+      assert.strictEqual((await editedSession.syncOnce(["chapters/ch1.md"])).action, "patch");
+      editBlocks = editBlocks.concat([paraXml("Paragraf tambahan baru.")]);
+      assert.strictEqual((await editedSession.syncOnce(["chapters/ch1.md"])).action, "patch");
+      editBlocks = editBlocks.concat(["<w:tbl><w:tr><w:tc>" + paraXml("Lamport (1994)") + "</w:tc></w:tr></w:tbl>"]);
+      assert.strictEqual((await editedSession.syncOnce(["chapters/ch1.md", "references.bib"])).action, "reload");
+      assert.strictEqual(editedSession.getActiveDocId(), 4);
+
+      // Simulate genuine stray keystroke 'a' typed directly in WordCraft doc id 4
+      const doc4 = editedEnv.docs.find((d) => d.id === 4);
+      editedEnv.simulateUserEdit(4, "a" + doc4.text);
+
+      const editedClose = await editedSession.close({ reason: "SIGINT" });
+      assert.strictEqual(editedClose.preservedUserEdits, true, "genuine post-reload direct edit must be detected");
+      assert.strictEqual(editedEnv.docs.some((d) => d.id === 4), true, "edited staging doc id 4 must NEVER be silently discarded");
+      assert.strictEqual(editedEnv.docs.some((d) => d.id === 2), true, "user doc id 2 must remain open untouched");
+      assert.ok(
+        editedWarnings.some((w) =>
+          /Left staging document \(id 4\)/.test(w) &&
+          /document-marked-dirty/.test(w) &&
+          /content-modified/.test(w) &&
+          /undo-history-changed/.test(w)
+        ),
+        "shutdown warning must report all triggered dirty-detection signals: " + JSON.stringify(editedWarnings)
+      );
+
+      // 3) Partial patch mutation followed by failed reload fallback must not false-fire dirty detection on shutdown
+      let openShouldFail = false;
+      const partialEnv = createFakeWordcraftEnvironment({
+        startDocId: 3,
+        initialDocs: [userDoc],
+        failOpen: () => (openShouldFail ? "simulated open failure" : null)
+      });
+      const partialWarnings = [];
+      let partialBlocks = [
+        paraXml("First unchanged heading.", "Heading1"),
+        paraXml("Alpha paragraph."),
+        paraXml("Beta paragraph.")
+      ];
+      const partialSession = await live.startLiveSession({
+        targetArg: projDir,
+        connect: { host: "127.0.0.1", port: 7987 },
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "seq-partial-state.json"),
+        watch: false,
+        connectWordcraftFn: partialEnv.connectWordcraftFn,
+        buildDocxFn: async (_dir, opts) => {
+          fs.writeFileSync(opts.outputPath, buildDocxBytes(partialBlocks));
+        },
+        log: () => {},
+        warn: (m) => partialWarnings.push(m)
+      });
+
+      // Two patches: first succeeds (mutating doc 3), second fails select_text; fallback open also fails
+      let selectCalls = 0;
+      const rawCallTool = partialEnv.client.callTool;
+      partialEnv.client.callTool = async (name, args, reqOpts) => {
+        if (name === "select_text") {
+          selectCalls += 1;
+          if (selectCalls === 2) {
+            return { isError: true, text: "simulated second select failure", json: null, content: [] };
+          }
+        }
+        return rawCallTool(name, args, reqOpts);
+      };
+      openShouldFail = true;
+      partialBlocks = [
+        paraXml("First unchanged heading.", "Heading1"),
+        paraXml("Alpha paragraph updated."),
+        paraXml("Beta paragraph updated.")
+      ];
+      await assert.rejects(() => partialSession.syncOnce(["chapters/ch1.md"]), /simulated open failure/);
+      assert.strictEqual(partialEnv.docs.find((d) => d.id === 3).dirty, true, "first patch mutated doc 3 before failure");
+
+      const partialClose = await partialSession.close({ reason: "SIGINT" });
+      assert.strictEqual(partialClose.preservedUserEdits, false, "Nyerast's own aborted patch must not false-trigger user-edit warning");
+      assert.deepStrictEqual(partialWarnings, []);
+      assert.strictEqual(partialEnv.docs.some((d) => d.id === 3), false, "doc 3 must close cleanly on shutdown");
     });
 
     console.log("\nAll " + passed + " live preview tests passed!");
