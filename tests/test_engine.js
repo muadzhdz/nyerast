@@ -313,6 +313,31 @@ async function runTests() {
 
     const unknownRes = runCli(["definitely-not-a-command"]);
     assert.strictEqual(unknownRes.status, 1);
+    const typoRes = runCli(["biuld"]);
+    assert.strictEqual(typoRes.status, 1);
+    assert.match(typoRes.stderr, /Did you mean `nyerast build`\?/);
+    assert.strictEqual(typoRes.stderr.includes("BUILD & PREVIEW"), false);
+    const initNixRes = runCli(["init", "blabla", "--nix"]);
+    assert.strictEqual(initNixRes.status, 1);
+    assert.match(initNixRes.stderr, /Did you mean `nyerast setup --nix`\?/);
+    const initDockerRes = runCli(["init", "blabla", "--docker"]);
+    assert.strictEqual(initDockerRes.status, 1);
+    assert.match(initDockerRes.stderr, /Did you mean `nyerast setup --docker`\?/);
+    const emptyBuildDir = path.join(tmpRoot, "empty-build");
+    fs.mkdirSync(emptyBuildDir, { recursive: true });
+    const emptyBuildRes = runCli(["build", emptyBuildDir]);
+    assert.strictEqual(emptyBuildRes.status, 1);
+    if (hasCommand("pandoc") && hasCommand("typst")) {
+      assert.match(emptyBuildRes.stderr, /nyerast init <dir>/);
+    }
+    const setupDockerRes = spawnSync(process.execPath, [path.join(ROOT, "bin/nyerast.js"), "setup", "--docker"], {
+      cwd: tmpRoot,
+      encoding: "utf8",
+      env: Object.assign({}, process.env, { PATH: path.join(tmpRoot, "no-bin") })
+    });
+    assert.strictEqual(setupDockerRes.status, 1);
+    assert.match(setupDockerRes.stderr, /Docker could not start\. Is Docker installed and running\?/);
+    assert.strictEqual(/ENOENT|spawnSync/.test(setupDockerRes.stderr), false);
 
     const unknownCitationsRes = runCli(["citations", "bogus"]);
     assert.strictEqual(unknownCitationsRes.status, 1);
