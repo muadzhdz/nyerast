@@ -167,9 +167,12 @@ def evaluate_tool_version(cmd, version_str):
 def _resolve_optional_binary(cmd, env_var=None):
     override = os.environ.get(env_var, "").strip() if env_var else ""
     target = override or cmd
+    resolved = shutil.which(target)
+    if resolved:
+        return resolved, True
     if os.path.sep in target or (os.path.altsep and os.path.altsep in target):
         return target, os.path.isfile(target) and os.access(target, os.X_OK)
-    return target, shutil.which(target) is not None
+    return target, False
 
 
 def check_dependencies():
@@ -436,9 +439,9 @@ def main():
             elif cmd in VERSION_POLICIES:
                 probe_cmd = cmd
                 if cmd == "wordcraft":
-                    probe_cmd = os.environ.get("WORDCRAFT_BIN", "").strip() or "wordcraft"
+                    probe_cmd, _ = _resolve_optional_binary("wordcraft", "WORDCRAFT_BIN")
                 elif cmd == "wordcraft-cli":
-                    probe_cmd = os.environ.get("WORDCRAFT_CLI_BIN", "").strip() or "wordcraft-cli"
+                    probe_cmd, _ = _resolve_optional_binary("wordcraft-cli", "WORDCRAFT_CLI_BIN")
                 version = get_tool_version(probe_cmd)
                 version_status, min_version, version_message = evaluate_tool_version(cmd, version)
 

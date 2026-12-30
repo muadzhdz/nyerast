@@ -478,10 +478,14 @@ class TestReportDoctor(unittest.TestCase):
             ]
             args = ["report-doctor.py", tpl_dir] + (extra_args or [])
             buf = io.StringIO()
-            with mock.patch.object(report_doctor, "check_dependencies", return_value=(deps, True)), \
+            clean_env = {k: v for k, v in os.environ.items() if k not in ("WORDCRAFT_BIN", "WORDCRAFT_CLI_BIN")}
+            with mock.patch.dict(os.environ, clean_env, clear=True), \
+                 mock.patch.object(report_doctor, "check_dependencies", return_value=(deps, True)), \
+                 mock.patch.object(report_doctor, "shutil") as mock_shutil, \
                  mock.patch.object(report_doctor, "get_tool_version", side_effect=lambda cmd: ver_map.get(cmd)), \
                  mock.patch.object(sys, "argv", args), \
                  redirect_stdout(buf):
+                mock_shutil.which.return_value = None
                 rc = report_doctor.main()
             return rc, buf.getvalue()
 
@@ -524,6 +528,12 @@ class TestReportDoctor(unittest.TestCase):
         self.assertEqual(rc_text, 0)
         self.assertIn("experimental", out_text.lower())
         self.assertIn("[INFO]", out_text)
+
+        with mock.patch.dict(os.environ, {"WORDCRAFT_BIN": "/opt/wordcraft/wordcraft"}), \
+             mock.patch.object(report_doctor.shutil, "which", return_value="/opt/wordcraft/wordcraft.exe"):
+            resolved_path, found = report_doctor._resolve_optional_binary("wordcraft", "WORDCRAFT_BIN")
+        self.assertEqual(resolved_path, "/opt/wordcraft/wordcraft.exe")
+        self.assertTrue(found)
 
     def test_template_typ_uses_ns_pos_for_typst_014_compat(self):
         tpl_path = os.path.join(get_project_root(), "templates", "default", "template.typ")
