@@ -5,7 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
 const PKG_VERSION = require("../package.json").version;
-const { getPythonCommand, runBuildCli } = require("../lib/build");
+const { getPythonCommand, runBuildCli, toolchainGuidance } = require("../lib/build");
 const { runPreset } = require("../lib/preset");
 const { runClean } = require("../lib/clean");
 const { runView } = require("../lib/view");
@@ -16,7 +16,7 @@ const command = args[0] || "help";
 
 function exitWithProcess(proc, operation) {
   if (proc.error) {
-    console.error(operation + " could not start: " + proc.error.message);
+    console.error(operation + " could not start. Check that it is installed and on PATH.");
     process.exit(1);
   }
   process.exit(Number.isInteger(proc.status) ? proc.status : 1);
@@ -104,6 +104,10 @@ function runPythonScript(scriptName, scriptArgs, label) {
     stdio: "inherit",
     env: Object.assign({}, process.env, { PYTHONUTF8: "1" })
   });
+  if (proc.error) {
+    console.error(label + " could not start.\n" + toolchainGuidance(["python"]));
+    process.exit(1);
+  }
   exitWithProcess(proc, label);
 }
 

@@ -47,6 +47,38 @@ VERSION_POLICIES = {
 }
 
 
+TOOL_LABELS = {"typst": "Typst 0.14+ (0.15+ recommended)", "pandoc": "Pandoc 3.7+", "python": "Python 3"}
+
+
+def install_guidance(missing, platform=None):
+    platform = platform or sys.platform
+    tools = list(dict.fromkeys(missing))
+    if not tools:
+        return []
+    names = ", ".join(TOOL_LABELS.get(tool, tool) for tool in tools)
+    lines = [f"Missing required tool{'s' if len(tools) > 1 else ''}: {names}."]
+    if platform == "darwin":
+        pkgs = [pkg for pkg, wanted in (("typst", "typst" in tools), ("pandoc", "pandoc" in tools), ("python", "python" in tools)) if wanted]
+        if pkgs:
+            lines.append("Install with Homebrew: brew install " + " ".join(pkgs))
+    elif platform == "win32":
+        if "typst" in tools:
+            lines.append("Install Typst: winget install --id Typst.Typst")
+        if "pandoc" in tools:
+            lines.append("Install Pandoc: winget install --source winget --exact --id JohnMacFarlane.Pandoc")
+        if "python" in tools:
+            lines.append("Install Python 3: https://www.python.org/downloads/")
+    else:
+        if "typst" in tools:
+            lines.append("Install Typst 0.14+ from the official releases: https://github.com/typst/typst/releases")
+        if "pandoc" in tools:
+            lines.append("Install Pandoc 3.7+ from https://pandoc.org/installing.html (distribution packages may be older; check `pandoc --version`).")
+        if "python" in tools:
+            lines.append("Install Python 3 with your distribution package manager.")
+    lines.append("Or skip local setup: `nyerast build --docker` or `nyerast setup --nix`, then `nyerast doctor` to re-check.")
+    return lines
+
+
 def parse_version_tuple(raw_text):
     if not raw_text:
         return None, None
@@ -352,6 +384,7 @@ def main():
         print(f"  {BLUE}{BOLD}[1/4] Toolchain & System Dependencies{NC}")
     deps, has_im = check_dependencies()
     dep_list = []
+    missing_required = []
     for cmd, name, req, found in deps:
         if "ImageMagick" in name:
             continue
@@ -381,6 +414,10 @@ def main():
             entry["version_status"] = version_status
         if version_message is not None:
             entry["version_message"] = version_message
+        if not found and req:
+            tool_key = "python" if name == "Python 3 Runtime" else cmd
+            missing_required.append(tool_key)
+            entry["hint"] = "\n".join(install_guidance([tool_key]))
         dep_list.append(entry)
 
         if not json_mode:
@@ -404,6 +441,7 @@ def main():
         elif found and version_status in ("warn", "unknown"):
             warnings += 1
 
+    guidance_lines = install_guidance(missing_required)
     dep_list.append({
         "command": "magick/convert",
         "name": "ImageMagick",
@@ -417,6 +455,8 @@ def main():
             print(f"    {GREEN}[OK]{NC} {'ImageMagick':<26}: Installed")
         else:
             print(f"    {YELLOW}[INFO]{NC} {'ImageMagick':<24}: Not found (Optional for PNG alpha flattening)")
+        for line in guidance_lines:
+            print(f"    {YELLOW}[HINT]{NC} {line}")
         print("")
 
     if not json_mode:
@@ -531,6 +571,7 @@ def main():
             "warnings_count": warnings,
             "target_dir": target_dir,
             "dependencies": dep_list,
+            "install_guidance": guidance_lines,
             "required_files": file_status,
             "unknown_metadata_keys": unknown_meta_keys,
             "chapters_count": len(chapter_files),

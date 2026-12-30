@@ -375,6 +375,19 @@ class TestReportDoctor(unittest.TestCase):
         self.assertEqual(status, "error")
         self.assertIn("3.1.2", msg)
 
+    def test_install_guidance_per_platform(self):
+        mac = "\n".join(report_doctor.install_guidance(["typst", "pandoc"], platform="darwin"))
+        self.assertIn("brew install typst pandoc", mac)
+        self.assertIn("nyerast build --docker", mac)
+        win = "\n".join(report_doctor.install_guidance(["typst", "pandoc"], platform="win32"))
+        self.assertIn("winget install --id Typst.Typst", win)
+        self.assertIn("JohnMacFarlane.Pandoc", win)
+        linux = "\n".join(report_doctor.install_guidance(["typst", "pandoc"], platform="linux"))
+        self.assertIn("github.com/typst/typst/releases", linux)
+        self.assertIn("pandoc.org/installing.html", linux)
+        self.assertIn("nyerast setup --nix", linux)
+        self.assertEqual(report_doctor.install_guidance([]), [])
+
     def test_get_tool_version_handles_timeout_and_oserror(self):
         with mock.patch.object(
             report_doctor.subprocess,

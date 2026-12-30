@@ -532,6 +532,19 @@ async function runTests() {
     assert.strictEqual(winDockerArgs.includes("--user"), false);
     const macSetupArgs = setupMod.buildDockerArgs("/workspace/demo", { platform: "darwin", uid: 501, gid: 20 });
     assert.strictEqual(macSetupArgs.includes("--user"), false);
+    const buildModForGuidance = require("../lib/build");
+    assert.match(buildModForGuidance.toolchainGuidance(["typst", "pandoc"], "darwin"), /brew install typst pandoc/);
+    assert.match(buildModForGuidance.toolchainGuidance(["typst"], "win32"), /winget install --id Typst\.Typst/);
+    assert.match(buildModForGuidance.toolchainGuidance(["pandoc"], "win32"), /JohnMacFarlane\.Pandoc/);
+    const linuxGuidance = buildModForGuidance.toolchainGuidance(["typst", "pandoc"], "linux");
+    assert.match(linuxGuidance, /github\.com\/typst\/typst\/releases/);
+    assert.match(linuxGuidance, /pandoc\.org\/installing\.html/);
+    assert.match(linuxGuidance, /nyerast build --docker/);
+    assert.match(linuxGuidance, /nyerast setup --nix/);
+    assert.throws(
+      () => buildModForGuidance.assertToolchain("build", { missingTools: ["pandoc"], platform: "linux" }),
+      (err) => /Missing required tool: Pandoc/.test(err.message) && !/ENOENT|spawnSync/.test(err.message)
+    );
     assert.strictEqual(fs.existsSync(path.join(ROOT, "templates/flake.nix")), true);
     assert.ok(fs.readFileSync(path.join(ROOT, "templates/flake.nix"), "utf8").includes("pkgs.typst"));
     const setupSource = fs.readFileSync(path.join(ROOT, "lib/setup.js"), "utf8");
