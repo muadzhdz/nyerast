@@ -24,14 +24,20 @@ function createFakeMcpServerScript(tmpDir) {
   const source = [
     '"use strict";',
     'const readline = require("readline");',
+    'if (process.env.FAKE_WC_CRASH_STDERR) {',
+    '  process.stderr.write(process.env.FAKE_WC_CRASH_STDERR);',
+    '}',
+    'if (process.env.FAKE_WC_EXIT_CODE) {',
+    '  process.exit(Number(process.env.FAKE_WC_EXIT_CODE));',
+    '}',
+    'const serverName = process.env.FAKE_WC_SERVER_NAME !== undefined ? process.env.FAKE_WC_SERVER_NAME : "wordcraft";',
     'const version = process.env.FAKE_WC_VERSION || "0.19.1";',
     'const failReadyCount = Number(process.env.FAKE_WC_FAIL_READY || "0");',
+    'const readyErrText = process.env.FAKE_WC_READY_ERR || "WordCraft app at 127.0.0.1:1 is not reachable: Connection refused (os error 111); will retry on each call";',
     'const missingTool = process.env.FAKE_WC_OMIT_TOOL || "";',
+    'const hangInit = process.env.FAKE_WC_HANG_INIT === "1";',
     'let readyAttempts = 0;',
-    'const allTools = [',
-    '  "list_commands", "execute", "batch", "type_text", "select_text",',
-    '  "inspect_document", "render_page", "save_document", "open_document", "list_documents"',
-    '].filter((name) => name !== missingTool).map((name) => ({ name }));',
+    'const allTools = ' + JSON.stringify(wc.KNOWN_TOOLS) + '.filter((name) => name !== missingTool).map((name) => ({ name }));',
     'const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });',
     'rl.on("line", (line) => {',
     '  if (!line.trim()) return;',
@@ -39,7 +45,10 @@ function createFakeMcpServerScript(tmpDir) {
     '  if (msg.id === undefined) return;',
     '  const reply = (result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\\n");',
     '  if (msg.method === "initialize") {',
-    '    return reply({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "wordcraft", version } });',
+    '    if (hangInit) return;',
+    '    const serverInfo = { version };',
+    '    if (serverName) serverInfo.name = serverName;',
+    '    return reply({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo });',
     '  }',
     '  if (msg.method === "tools/list") {',
     '    return reply({ tools: allTools });',
@@ -50,7 +59,7 @@ function createFakeMcpServerScript(tmpDir) {
     '    if (name === "list_documents") {',
     '      readyAttempts += 1;',
     '      if (readyAttempts <= failReadyCount) {',
-    '        return reply({ isError: true, content: [{ type: "text", text: "WordCraft app at 127.0.0.1:1 is not reachable: Connection refused (os error 111); will retry on each call" }] });',
+    '        return reply({ isError: true, content: [{ type: "text", text: readyErrText }] });',
     '      }',
     '      return reply({ content: [{ type: "text", text: JSON.stringify([{ id: 1, title: "Document.docx", active: true }]) }] });',
     '    }',
@@ -71,14 +80,41 @@ function createFakeAppScript(tmpDir) {
   const scriptPath = path.join(tmpDir, "fake-wordcraft-app.js");
   const source = [
     '"use strict";',
+    'const net = require("net");',
     'if (process.env.FAKE_APP_CRASH === "1") {',
     '  process.stderr.write("fatal: no display available\\n");',
     '  process.exit(1);',
     '}',
-    'process.stdout.write("control server listening " + process.argv.slice(2).join(" ") + "\\n");',
+    'const args = process.argv.slice(2);',
+    'const ctrlIdx = args.indexOf("--control");',
+    'const port = ctrlIdx !== -1 ? Number(args[ctrlIdx + 1]) : 0;',
+    'const delayMs = Number(process.env.FAKE_APP_DELAY_LISTEN_MS || "0");',
+    'const noListen = process.env.FAKE_APP_NO_LISTEN === "1";',
+    'const ignoreSigterm = process.env.FAKE_APP_IGNORE_SIGTERM === "1";',
+    'let server = null;',
+    'const startListen = () => {',
+    '  if (noListen || !port) {',
+    '    process.stdout.write("app running without listener\\n");',
+    '    return;',
+    '  }',
+    '  server = net.createServer((sock) => sock.end());',
+    '  server.listen(port, "127.0.0.1", () => {',
+    '    process.stdout.write("control server listening " + args.join(" ") + "\\n");',
+    '  });',
+    '};',
+    'if (delayMs > 0) setTimeout(startListen, delayMs);',
+    'else startListen();',
     'const timer = setInterval(() => {}, 10000);',
-    'const stop = () => { clearInterval(timer); process.exit(0); };',
-    'process.on("SIGTERM", stop);',
+    'const stop = () => {',
+    '  clearInterval(timer);',
+    '  if (server) server.close(() => process.exit(0));',
+    '  else process.exit(0);',
+    '};',
+    'if (ignoreSigterm) {',
+    '  process.on("SIGTERM", () => {});',
+    '} else {',
+    '  process.on("SIGTERM", stop);',
+    '}',
     'process.on("SIGINT", stop);'
   ].join("\n");
   fs.writeFileSync(scriptPath, source, "utf8");
@@ -170,9 +206,58 @@ async function runTests() {
       const mismatchStatus = wc.checkWordcraftInstallation({ execFn: mismatchExec });
       assert.strictEqual(mismatchStatus.ok, true);
       assert.strictEqual(mismatchStatus.warnings.length, 1);
+
+      let forwardedEnv = null;
+      const customEnv = { PATH: "/custom/wc/bin", WORDCRAFT_TEST: "1" };
+      const envProbe = wc.probeBinaryVersion("wordcraft", {
+        env: customEnv,
+        execFn: (bin, args, opts) => {
+          forwardedEnv = opts.env;
+          return { status: 0, stdout: "wordcraft 0.19.1\n", stderr: "" };
+        }
+      });
+      assert.strictEqual(envProbe.found, true);
+      assert.strictEqual(forwardedEnv, customEnv, "probeBinaryVersion must forward options.env to exec");
+
+      const timedOutProbe = wc.probeBinaryVersion("wordcraft", {
+        timeoutMs: 250,
+        execFn: () => ({ error: Object.assign(new Error("ETIMEDOUT"), { code: "ETIMEDOUT" }) })
+      });
+      assert.strictEqual(timedOutProbe.found, true, "ETIMEDOUT must not be misclassified as missing binary");
+      assert.strictEqual(timedOutProbe.errorCode, "ETIMEDOUT");
+      assert.match(timedOutProbe.errorMessage, /timed out/i);
+
+      const eaccesProbe = wc.probeBinaryVersion("wordcraft", {
+        execFn: () => ({ error: Object.assign(new Error("spawn EACCES"), { code: "EACCES" }) })
+      });
+      assert.strictEqual(eaccesProbe.found, true, "EACCES must not be misclassified as missing binary");
+      assert.strictEqual(eaccesProbe.errorCode, "EACCES");
+      assert.match(eaccesProbe.errorMessage, /not executable|EACCES/i);
+
+      const eaccesStatus = wc.checkWordcraftInstallation({
+        execFn: (bin) => bin === "wordcraft"
+          ? { error: Object.assign(new Error("permission denied"), { code: "EACCES" }) }
+          : { status: 0, stdout: "wordcraft-cli 0.19.1\n", stderr: "" }
+      });
+      assert.strictEqual(eaccesStatus.ok, false);
+      assert.deepStrictEqual(eaccesStatus.missing, []);
+      assert.throws(
+        () => wc.assertWordcraftInstalled({
+          execFn: (bin) => bin === "wordcraft"
+            ? { error: Object.assign(new Error("permission denied"), { code: "EACCES" }) }
+            : { status: 0, stdout: "wordcraft-cli 0.19.1\n", stderr: "" }
+        }),
+        (err) => err.code === "WORDCRAFT_PROBE_ERROR" && err.causeCode === "EACCES" && !/Upgrade WordCraft/.test(err.message)
+      );
+      assert.throws(
+        () => wc.assertWordcraftInstalled({
+          execFn: () => ({ error: Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }) })
+        }),
+        (err) => err.code === "ETIMEDOUT" && !/could not be found on PATH/.test(err.message)
+      );
     });
 
-    await check("port, host, launch args, and connect args enforce loopback safety", () => {
+    await check("port, host, launch args, and connect args enforce loopback safety, absolute filePath, and host consistency (B-10)", async () => {
       assert.strictEqual(wc.validatePort(7981), 7981);
       for (const badPort of [0, -1, 65536, 1.5, "abc", null]) {
         assert.throws(() => wc.validatePort(badPort), (err) => err.code === "INVALID_PORT");
@@ -182,7 +267,29 @@ async function runTests() {
       assert.strictEqual(wc.validateConnectHost("::1"), "::1");
       assert.throws(() => wc.validateConnectHost("0.0.0.0"), (err) => err.code === "NON_LOOPBACK_HOST");
       assert.throws(() => wc.validateConnectHost("192.168.1.10"), (err) => err.code === "NON_LOOPBACK_HOST");
-      assert.deepStrictEqual(wc.buildAppLaunchArgs({ port: 7981, filePath: "/tmp/doc.docx" }), ["--control", "7981", "/tmp/doc.docx"]);
+      assert.strictEqual(wc.validateLaunchHost("127.0.0.1"), "127.0.0.1");
+      assert.strictEqual(wc.validateLaunchHost("localhost"), "127.0.0.1");
+      assert.throws(() => wc.validateLaunchHost("::1"), (err) => err.code === "INVALID_HOST");
+      assert.throws(() => wc.validateLaunchHost("192.168.1.10"), (err) => err.code === "NON_LOOPBACK_HOST");
+      await assert.rejects(
+        () => wc.launchWordcraft({ host: "192.168.1.10", allowRemoteHost: true, skipInstallCheck: true }),
+        (err) => err.code === "NON_LOOPBACK_HOST"
+      );
+      await assert.rejects(
+        () => wc.launchWordcraft({ host: "::1", skipInstallCheck: true }),
+        (err) => err.code === "INVALID_HOST"
+      );
+      assert.deepStrictEqual(
+        wc.buildAppLaunchArgs({ port: 7981, filePath: "/tmp/doc.docx" }),
+        ["--control", "7981", path.resolve("/tmp/doc.docx")]
+      );
+      const flagInjectedArgs = wc.buildAppLaunchArgs({ port: 7981, filePath: "--sample", cwd: tmpDir });
+      assert.strictEqual(flagInjectedArgs[2], path.resolve(tmpDir, "--sample"));
+      assert.strictEqual(path.isAbsolute(flagInjectedArgs[2]), true);
+      assert.strictEqual(flagInjectedArgs[2].startsWith("-"), false);
+      const dashFileArgs = wc.buildAppLaunchArgs({ port: 7981, filePath: "-draft.docx", cwd: tmpDir });
+      assert.strictEqual(dashFileArgs[2], path.resolve(tmpDir, "-draft.docx"));
+      assert.strictEqual(dashFileArgs[2].startsWith("-"), false);
       assert.deepStrictEqual(wc.buildMcpConnectArgs({ host: "127.0.0.1", port: 7981 }), ["mcp", "--connect", "127.0.0.1:7981"]);
       assert.deepStrictEqual(wc.buildMcpConnectArgs({ host: "::1", port: 7981 }), ["mcp", "--connect", "[::1]:7981"]);
     });
@@ -221,18 +328,30 @@ async function runTests() {
       );
     });
 
-    await check("capability evaluation distinguishes full, reload-only, outdated, and incomplete servers", () => {
+    await check("capability evaluation validates server identity (S-02) and discovers all 18 real tools (S-04)", () => {
+      assert.strictEqual(wc.KNOWN_TOOLS.length, 18);
+      for (const expectedTool of ["insert_table", "new_document", "get_text", "parity", "screenshot", "click", "key", "ui_inspect"]) {
+        assert.ok(wc.KNOWN_TOOLS.includes(expectedTool), "KNOWN_TOOLS must include " + expectedTool);
+      }
       const initOk = { protocolVersion: "2025-06-18", serverInfo: { name: "wordcraft", version: "0.19.1" } };
-      const full = wc.evaluateCapabilities(initOk, { tools: wc.KNOWN_TOOLS.map((name) => ({ name })) });
+      const full = wc.evaluateCapabilities(initOk, { tools: wc.KNOWN_TOOLS.concat(["future_tool"]).map((name) => ({ name })) });
       assert.strictEqual(full.ok, true);
+      assert.strictEqual(full.serverIdentityValid, true);
       assert.strictEqual(full.supportsGranularPatch, true);
       assert.strictEqual(full.supportsRender, true);
       assert.strictEqual(full.supportsSave, true);
+      assert.strictEqual(full.supportsNewDocument, true);
+      assert.strictEqual(full.supportsGetText, true);
+      assert.strictEqual(full.supportsInsertTable, true);
+      assert.strictEqual(full.supportsUiAutomation, true);
+      assert.deepStrictEqual(full.unknownTools, ["future_tool"]);
 
       const reloadOnly = wc.evaluateCapabilities(initOk, ["open_document", "list_documents", "execute"]);
       assert.strictEqual(reloadOnly.ok, true);
       assert.strictEqual(reloadOnly.supportsGranularPatch, false);
       assert.strictEqual(reloadOnly.supportsRender, false);
+      assert.strictEqual(reloadOnly.supportsUiAutomation, false);
+      assert.strictEqual(reloadOnly.supportsGetText, false);
 
       const missingReq = wc.evaluateCapabilities(initOk, ["list_documents", "execute"]);
       assert.strictEqual(missingReq.ok, false);
@@ -244,6 +363,27 @@ async function runTests() {
       );
       assert.strictEqual(oldServer.ok, false);
       assert.strictEqual(oldServer.versionSupported, false);
+      assert.strictEqual(oldServer.serverIdentityValid, true);
+
+      const wrongIdentity = wc.evaluateCapabilities(
+        { protocolVersion: "2025-06-18", serverInfo: { name: "some-other-mcp", version: "1.2.0" } },
+        wc.KNOWN_TOOLS
+      );
+      assert.strictEqual(wrongIdentity.ok, false);
+      assert.strictEqual(wrongIdentity.serverIdentityValid, false);
+
+      const missingIdentity = wc.evaluateCapabilities(
+        { protocolVersion: "2025-06-18", serverInfo: { version: "0.19.1" } },
+        wc.KNOWN_TOOLS
+      );
+      assert.strictEqual(missingIdentity.ok, false);
+      assert.strictEqual(missingIdentity.serverIdentityValid, false);
+
+      assert.strictEqual(wc.isTransientConnectError("No connection could be made because the target machine actively refused it. (os error 10061)"), true);
+      assert.strictEqual(wc.isTransientConnectError("WSAECONNREFUSED"), true);
+      assert.strictEqual(wc.isTransientConnectError("The system cannot find the file specified. (os error 2)"), true);
+      assert.strictEqual(wc.isTransientConnectError("An existing connection was forcibly closed (os error 10054)"), true);
+      assert.strictEqual(wc.isTransientConnectError("Permission denied: invalid password"), false);
     });
 
     await check("in-memory MCP client handles framing, split UTF-8 chunks, notifications, errors, timeouts, and close", async () => {
@@ -371,7 +511,43 @@ async function runTests() {
       await assert.rejects(() => client.listDocuments(), (err) => err.code === "WORDCRAFT_CLOSED");
     });
 
-    await check("in-memory MCP client rejects pending requests on EOF and oversized lines", async () => {
+    await check("in-memory MCP client handles server-to-client requests without hijacking pending ids (B-06)", async () => {
+      const c2s = new PassThrough();
+      const s2c = new PassThrough();
+      const receivedFromClient = [];
+      let buf = "";
+      c2s.on("data", (chunk) => {
+        buf += chunk.toString("utf8");
+        const lines = buf.split("\n");
+        buf = lines.pop();
+        for (const line of lines) {
+          if (line.trim()) receivedFromClient.push(JSON.parse(line));
+        }
+      });
+
+      const client = wc.createMcpClient({ stdin: c2s, stdout: s2c, timeoutMs: 1000 });
+      const pendingInit = client.request("initialize", {});
+      await new Promise((r) => setTimeout(r, 10));
+      assert.strictEqual(receivedFromClient[0].id, 1);
+
+      s2c.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }) + "\n");
+      s2c.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "roots/list" }) + "\n");
+      s2c.write(JSON.stringify({ jsonrpc: "2.0", id: 1 }) + "\n");
+      s2c.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "", result: { hijacked: true } }) + "\n");
+      await new Promise((r) => setTimeout(r, 15));
+
+      const pingReply = receivedFromClient.find((m) => m.id === 1 && m.result && m.method === undefined);
+      const unknownReply = receivedFromClient.find((m) => m.id === 1 && m.error && m.error.code === -32601);
+      assert.deepStrictEqual(pingReply, { jsonrpc: "2.0", id: 1, result: {} });
+      assert.ok(unknownReply && /Method not found: roots\/list/.test(unknownReply.error.message));
+
+      s2c.write(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { realInit: true } }) + "\n");
+      const res = await pendingInit;
+      assert.deepStrictEqual(res, { realInit: true });
+      await client.close();
+    });
+
+    await check("in-memory MCP client rejects pending requests on EOF and oversized lines including post-loop tail (B-07)", async () => {
       const c2s = new PassThrough();
       const s2c = new PassThrough();
       const errStream = new PassThrough();
@@ -387,28 +563,149 @@ async function runTests() {
       const req2 = smallClient.request("tools/list", {});
       s2c2.write("x".repeat(200));
       await assert.rejects(() => req2, (err) => err.code === "WORDCRAFT_LINE_TOO_LARGE");
+      assert.strictEqual(s2c2.destroyed, true, "stdout must be destroyed on line-too-large");
+      assert.strictEqual(c2s2.destroyed, true, "stdin must be destroyed on line-too-large");
       await smallClient.close();
+
+      const floodScript = path.join(tmpDir, "flood-mcp.js");
+      fs.writeFileSync(
+        floodScript,
+        '"use strict";\n' +
+        'process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/ready" }) + "\\n" + "z".repeat(256));\n' +
+        'setInterval(() => {}, 10000);\n',
+        "utf8"
+      );
+      const notifications = [];
+      const floodClient = wc.createMcpClient({
+        command: process.execPath,
+        args: [floodScript],
+        maxLineBytes: 64,
+        onNotification: (msg) => notifications.push(msg)
+      });
+      const req3 = floodClient.request("tools/list", {});
+      await assert.rejects(() => req3, (err) => err.code === "WORDCRAFT_LINE_TOO_LARGE");
+      assert.strictEqual(notifications.length, 1);
+      await floodClient.close();
+      assert.ok(floodClient.child.exitCode !== null || floodClient.child.signalCode !== null, "runaway child must be terminated on post-loop line overflow");
     });
 
-    await check("startWordcraftSession launches app, retries readiness until connected, and cleans up both processes", async () => {
+    await check("MCP client termination race preserves child.error > child.close > stdout.end with stderr tail and exit code (B-05)", async () => {
+      const makeFakeChild = () => {
+        const fake = new EventEmitter();
+        fake.stdin = new PassThrough();
+        fake.stdout = new PassThrough();
+        fake.stderr = new PassThrough();
+        fake.exitCode = null;
+        fake.signalCode = null;
+        fake.kill = () => true;
+        return fake;
+      };
+
+      const enoentChild = makeFakeChild();
+      const enoentClient = wc.createMcpClient({
+        child: enoentChild,
+        stdin: enoentChild.stdin,
+        stdout: enoentChild.stdout,
+        stderr: enoentChild.stderr,
+        command: "wordcraft-cli",
+        terminationGraceMs: 200
+      });
+      const p1 = enoentClient.request("initialize", {});
+      enoentChild.stdout.end();
+      enoentChild.stdin.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+      setTimeout(() => {
+        enoentChild.emit("error", Object.assign(new Error("spawn wordcraft-cli ENOENT"), { code: "ENOENT" }));
+      }, 15);
+      await assert.rejects(
+        () => p1,
+        (err) => err.code === "WORDCRAFT_NOT_FOUND" && /could not be found on PATH/.test(err.message)
+      );
+      await enoentClient.close();
+
+      const crashChild = makeFakeChild();
+      const crashClient = wc.createMcpClient({
+        child: crashChild,
+        stdin: crashChild.stdin,
+        stdout: crashChild.stdout,
+        stderr: crashChild.stderr,
+        terminationGraceMs: 200
+      });
+      const p2 = crashClient.request("initialize", {});
+      crashChild.stdout.end();
+      crashChild.stdin.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+      setTimeout(() => {
+        crashChild.stderr.write("fatal: control key mismatch\n");
+        crashChild.exitCode = 42;
+        crashChild.emit("close", 42, null);
+      }, 15);
+      await assert.rejects(
+        () => p2,
+        (err) => err.code === "WORDCRAFT_PROCESS_EXITED" && err.exitCode === 42 && /exit code 42/.test(err.message) && /control key mismatch/.test(err.message)
+      );
+      await crashClient.close();
+
+      const mcpScript = createFakeMcpServerScript(tmpDir);
+      const realCrashClient = wc.createMcpClient({
+        command: process.execPath,
+        args: [mcpScript],
+        env: Object.assign({}, process.env, { FAKE_WC_EXIT_CODE: "17", FAKE_WC_CRASH_STDERR: "real child boom\n" }),
+        terminationGraceMs: 200
+      });
+      await assert.rejects(
+        () => realCrashClient.initialize({ timeoutMs: 2000 }),
+        (err) => err.code === "WORDCRAFT_PROCESS_EXITED" && err.exitCode === 17 && /real child boom/.test(err.message)
+      );
+      await realCrashClient.close();
+
+      const hangAfterEofScript = path.join(tmpDir, "eof-hang.js");
+      fs.writeFileSync(
+        hangAfterEofScript,
+        '"use strict";\nprocess.stderr.write("closing stdout early\\n");\nprocess.stdout.end();\nsetInterval(() => {}, 10000);\n',
+        "utf8"
+      );
+      const eofHangClient = wc.createMcpClient({
+        command: process.execPath,
+        args: [hangAfterEofScript],
+        terminationGraceMs: 80
+      });
+      await assert.rejects(
+        () => eofHangClient.initialize({ timeoutMs: 2000 }),
+        (err) => err.code === "WORDCRAFT_EOF" && /closing stdout early/.test(err.message)
+      );
+      await eofHangClient.close();
+      assert.ok(eofHangClient.child.exitCode !== null || eofHangClient.child.signalCode !== null, "child hanging after stdout EOF must be terminated");
+    });
+
+    await check("startWordcraftSession waits for TCP listener (B-09), retries Windows 10061, exposes onAppExit, and handles signals cleanly (S-01)", async () => {
       const mcpScript = createFakeMcpServerScript(tmpDir);
       const appScript = createFakeAppScript(tmpDir);
       const spawned = [];
+      let appChild = null;
       const customSpawn = (bin, args, opts) => {
         spawned.push({ bin, args });
         if (bin === "fake-wc-app") {
-          return spawn(process.execPath, [appScript, ...args], opts);
+          appChild = spawn(process.execPath, [appScript, ...args], {
+            ...opts,
+            env: Object.assign({}, opts.env, { FAKE_APP_DELAY_LISTEN_MS: "80" })
+          });
+          return appChild;
         }
         if (bin === "fake-wc-cli") {
           return spawn(process.execPath, [mcpScript, ...args], {
             ...opts,
-            env: Object.assign({}, opts.env, { FAKE_WC_VERSION: "0.19.1", FAKE_WC_FAIL_READY: "2" })
+            env: Object.assign({}, opts.env, {
+              FAKE_WC_VERSION: "0.19.1",
+              FAKE_WC_FAIL_READY: "2",
+              FAKE_WC_READY_ERR: "No connection could be made because the target machine actively refused it. (os error 10061)"
+            })
           });
         }
         throw new Error("Unexpected binary: " + bin);
       };
 
       const signalTarget = new EventEmitter();
+      const signalExits = [];
+      const appExits = [];
       const session = await wc.startWordcraftSession({
         appBin: "fake-wc-app",
         cliBin: "fake-wc-cli",
@@ -418,25 +715,183 @@ async function runTests() {
         pollIntervalMs: 15,
         connectTimeoutMs: 5000,
         registerSignals: true,
-        signalTarget
+        signalTarget,
+        exitFn: (code, sig) => signalExits.push({ code, sig }),
+        onAppExit: (info) => appExits.push(info)
       });
 
       assert.strictEqual(spawned.length, 2);
-      assert.deepStrictEqual(spawned[0].args, ["--control", String(session.port), "/tmp/staged-r1.docx"]);
+      assert.deepStrictEqual(spawned[0].args, ["--control", String(session.port), path.resolve("/tmp/staged-r1.docx")]);
       assert.deepStrictEqual(spawned[1].args, ["mcp", "--connect", "127.0.0.1:" + session.port]);
       assert.strictEqual(session.capabilities.ok, true);
+      assert.strictEqual(session.capabilities.serverIdentityValid, true);
       assert.strictEqual(session.capabilities.serverVersion, "0.19.1");
+      assert.strictEqual(session.capabilities.availableTools.length, 18);
       assert.strictEqual(signalTarget.listenerCount("SIGINT"), 1);
 
       const opened = await session.client.openDocument("/tmp/staged-r2.docx");
       assert.strictEqual(opened.json.path, "/tmp/staged-r2.docx");
 
-      await session.close();
+      signalTarget.emit("SIGINT");
+      await new Promise((resolve) => setTimeout(resolve, 150));
       assert.strictEqual(session.isClosed(), true);
       assert.strictEqual(session.client.isClosed(), true);
       assert.strictEqual(session.app.isExited(), true);
       assert.strictEqual(signalTarget.listenerCount("SIGINT"), 0);
       assert.strictEqual(signalTarget.listenerCount("SIGTERM"), 0);
+      assert.deepStrictEqual(signalExits, [{ code: 130, sig: "SIGINT" }]);
+      assert.strictEqual(appExits.length, 1);
+      assert.strictEqual(appExits[0].unexpected, false);
+
+      let lateAppExit = null;
+      let unexpectedChild = null;
+      const unexpectedSession = await wc.startWordcraftSession({
+        appBin: "fake-wc-app",
+        cliBin: "fake-wc-cli",
+        skipInstallCheck: true,
+        spawnFn: (bin, args, opts) => {
+          if (bin === "fake-wc-app") {
+            unexpectedChild = spawn(process.execPath, [appScript, ...args], opts);
+            return unexpectedChild;
+          }
+          return spawn(process.execPath, [mcpScript, ...args], opts);
+        },
+        pollIntervalMs: 15,
+        connectTimeoutMs: 5000
+      });
+      unexpectedSession.onAppExit((info) => { lateAppExit = info; });
+      unexpectedChild.kill();
+      const waitDeadline = Date.now() + 2000;
+      while (!lateAppExit && Date.now() < waitDeadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      assert.ok(lateAppExit, "onAppExit hook must fire when WordCraft exits unexpectedly");
+      assert.strictEqual(lateAppExit.unexpected, true);
+      await unexpectedSession.close();
+    });
+
+    await check("startWordcraftSession rejects wrong MCP server identity (S-02) and cleans up stubborn processes on timeout (S-01)", async () => {
+      const mcpScript = createFakeMcpServerScript(tmpDir);
+      const appScript = createFakeAppScript(tmpDir);
+
+      let identityAppChild = null;
+      await assert.rejects(
+        () => wc.startWordcraftSession({
+          appBin: "fake-wc-app",
+          cliBin: "fake-wc-cli",
+          skipInstallCheck: true,
+          spawnFn: (bin, args, opts) => {
+            if (bin === "fake-wc-app") {
+              identityAppChild = spawn(process.execPath, [appScript, ...args], opts);
+              return identityAppChild;
+            }
+            return spawn(process.execPath, [mcpScript, ...args], {
+              ...opts,
+              env: Object.assign({}, opts.env, { FAKE_WC_SERVER_NAME: "not-wordcraft", FAKE_WC_VERSION: "1.0.0" })
+            });
+          },
+          pollIntervalMs: 15,
+          connectTimeoutMs: 5000
+        }),
+        (err) => err.code === "WORDCRAFT_IDENTITY_MISMATCH" && /not-wordcraft/.test(err.message)
+      );
+      assert.ok(identityAppChild && (identityAppChild.exitCode !== null || identityAppChild.signalCode !== null), "app child must be stopped when identity validation fails");
+
+      let stubbornAppChild = null;
+      let hungMcpChild = null;
+      await assert.rejects(
+        () => wc.startWordcraftSession({
+          appBin: "fake-wc-app",
+          cliBin: "fake-wc-cli",
+          skipInstallCheck: true,
+          spawnFn: (bin, args, opts) => {
+            if (bin === "fake-wc-app") {
+              stubbornAppChild = spawn(process.execPath, [appScript, ...args], {
+                ...opts,
+                env: Object.assign({}, opts.env, { FAKE_APP_IGNORE_SIGTERM: "1" })
+              });
+              return stubbornAppChild;
+            }
+            hungMcpChild = spawn(process.execPath, [mcpScript, ...args], {
+              ...opts,
+              env: Object.assign({}, opts.env, { FAKE_WC_HANG_INIT: "1" })
+            });
+            return hungMcpChild;
+          },
+          pollIntervalMs: 15,
+          connectTimeoutMs: 250,
+          shutdownTimeoutMs: 500
+        }),
+        (err) => err.code === "ETIMEDOUT"
+      );
+      assert.ok(stubbornAppChild && (stubbornAppChild.exitCode !== null || stubbornAppChild.signalCode !== null), "stubborn app child ignoring SIGTERM must be killed on timeout");
+      assert.ok(hungMcpChild && (hungMcpChild.exitCode !== null || hungMcpChild.signalCode !== null), "hung MCP child must be killed on timeout");
+
+      let silentAppChild = null;
+      await assert.rejects(
+        () => wc.startWordcraftSession({
+          appBin: "fake-wc-app",
+          cliBin: "fake-wc-cli",
+          skipInstallCheck: true,
+          spawnFn: (bin, args, opts) => {
+            if (bin === "fake-wc-app") {
+              silentAppChild = spawn(process.execPath, [appScript, ...args], {
+                ...opts,
+                env: Object.assign({}, opts.env, { FAKE_APP_NO_LISTEN: "1", FAKE_APP_IGNORE_SIGTERM: "1" })
+              });
+              return silentAppChild;
+            }
+            throw new Error("MCP CLI should not spawn when port wait times out");
+          },
+          pollIntervalMs: 15,
+          connectTimeoutMs: 180,
+          shutdownTimeoutMs: 500
+        }),
+        (err) => err.code === "ETIMEDOUT"
+      );
+      assert.ok(silentAppChild && (silentAppChild.exitCode !== null || silentAppChild.signalCode !== null), "app child must be killed when waitForPortListening times out");
+
+      if (process.platform !== "win32") {
+        const cliRunner = path.join(tmpDir, "cli-sigint-runner.js");
+        fs.writeFileSync(
+          cliRunner,
+          [
+            '"use strict";',
+            'const { spawn } = require("child_process");',
+            'const wc = require(' + JSON.stringify(path.join(__dirname, "../lib/wordcraft")) + ');',
+            'const appScript = ' + JSON.stringify(appScript) + ';',
+            'const mcpScript = ' + JSON.stringify(mcpScript) + ';',
+            'setInterval(() => {}, 10000);',
+            'wc.startWordcraftSession({',
+            '  appBin: "fake-wc-app",',
+            '  cliBin: "fake-wc-cli",',
+            '  skipInstallCheck: true,',
+            '  registerSignals: true,',
+            '  pollIntervalMs: 15,',
+            '  connectTimeoutMs: 5000,',
+            '  spawnFn: (bin, args, opts) => spawn(process.execPath, [bin === "fake-wc-app" ? appScript : mcpScript, ...args], opts)',
+            '}).then(() => process.stdout.write("READY\\n")).catch((err) => { console.error(err); process.exit(2); });'
+          ].join("\n"),
+          "utf8"
+        );
+        const runner = spawn(process.execPath, [cliRunner], { stdio: ["ignore", "pipe", "pipe"] });
+        await new Promise((resolve, reject) => {
+          const t = setTimeout(() => { runner.kill("SIGKILL"); reject(new Error("CLI runner did not become ready")); }, 5000);
+          runner.stdout.on("data", (d) => {
+            if (d.toString("utf8").includes("READY")) {
+              clearTimeout(t);
+              resolve();
+            }
+          });
+          runner.once("exit", (code) => { clearTimeout(t); reject(new Error("CLI runner exited early: " + code)); });
+        });
+        const exitCode = await new Promise((resolve, reject) => {
+          const t = setTimeout(() => { runner.kill("SIGKILL"); reject(new Error("CLI hung after SIGINT")); }, 3000);
+          runner.once("exit", (code) => { clearTimeout(t); resolve(code); });
+          runner.kill("SIGINT");
+        });
+        assert.strictEqual(exitCode, 130, "registerSignals must exit CLI cleanly on SIGINT without hanging");
+      }
     });
 
     await check("startWordcraftSession fails fast when app crashes and rolls back on capability failure", async () => {
@@ -495,6 +950,31 @@ async function runTests() {
       );
       assert.ok(launchedAppChild && (launchedAppChild.exitCode !== null || launchedAppChild.signalCode !== null), "app child must be stopped when capability check fails");
     });
+
+    const cliProbe = wc.probeBinaryVersion(wc.resolveWordcraftBins().cliBin);
+    if (cliProbe.found && cliProbe.version && wc.isVersionSupported(cliProbe.version)) {
+      await check("real headless wordcraft-cli mcp handshake matches capability and 18-tool contract (S-02, S-04)", async () => {
+        const liveClient = wc.createMcpClient({
+          command: cliProbe.bin,
+          args: ["mcp"],
+          timeoutMs: 5000
+        });
+        try {
+          const caps = await liveClient.checkCapabilities({ strict: true, timeoutMs: 5000 });
+          assert.strictEqual(caps.ok, true);
+          assert.strictEqual(caps.serverIdentityValid, true);
+          assert.strictEqual(caps.serverName, "wordcraft");
+          assert.ok(caps.availableTools.length >= 18, "expected at least 18 tools, got " + caps.availableTools.length);
+          for (const toolName of wc.KNOWN_TOOLS) {
+            assert.ok(caps.availableTools.includes(toolName), "real wordcraft-cli missing expected tool " + toolName);
+          }
+        } finally {
+          await liveClient.close();
+        }
+      });
+    } else {
+      console.log("  - Skipping real wordcraft-cli mcp handshake test (wordcraft-cli >= " + wc.MIN_WORDCRAFT_VERSION + " unavailable)");
+    }
 
     await check("missing CLI binary during connect produces human-readable error", async () => {
       await assert.rejects(
