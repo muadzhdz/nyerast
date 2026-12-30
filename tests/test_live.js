@@ -751,6 +751,7 @@ async function runTests() {
 
       const session = await live.startLiveSession({
         targetArg: projDir,
+        stagingRootDir: path.join(tmpDir, "staging-dirty"),
         skipInstallCheck: true,
         stateFile: path.join(tmpDir, "state-bib.json"),
         wordcraftConfigDirs: [],
@@ -828,6 +829,7 @@ async function runTests() {
       let launches = 0;
       const session = await live.startLiveSession({
         targetArg: projDir,
+        stagingRootDir: path.join(tmpDir, "staging-dirty"),
         skipInstallCheck: true,
         stateFile,
         wordcraftConfigDirs: [],
@@ -1065,6 +1067,7 @@ async function runTests() {
 
       const session = await live.startLiveSession({
         targetArg: projDir,
+        stagingRootDir: path.join(tmpDir, "staging-dirty"),
         skipInstallCheck: true,
         stateFile: path.join(tmpDir, "dirty-state.json"),
         wordcraftConfigDirs: [],
@@ -1414,6 +1417,7 @@ async function runTests() {
       ];
       const editedSession = await live.startLiveSession({
         targetArg: projDir,
+        stagingRootDir: path.join(tmpDir, "staging-seq-edited"),
         connect: { host: "127.0.0.1", port: 7987 },
         skipInstallCheck: true,
         stateFile: path.join(tmpDir, "seq-edited-state.json"),
@@ -1618,6 +1622,204 @@ async function runTests() {
         (err) => err.code === "WORDCRAFT_OPEN_VERIFY_FAILED"
       );
       assert.strictEqual(mismatchEnv.docs.some((d) => d.id === 1), true, "mismatched user doc must never be adopted or closed");
+    });
+
+    await check("shutdown handles mid-close disconnect, protects user docs when ownedDocIds is empty, cancels pending dirty prompt, and exits deterministically on signals", async () => {
+      const projDir = makeProjectFixture(tmpDir, "proj-shutdown-hardening");
+      const stagingRoot = path.join(tmpDir, "staging-shutdown");
+
+      const discEnv = createFakeWordcraftEnvironment();
+      const discStateFile = path.join(tmpDir, "disc-close-state.json");
+      const discSession = await live.startLiveSession({
+        targetArg: projDir,
+        stagingRootDir: stagingRoot,
+        skipInstallCheck: true,
+        stateFile: discStateFile,
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml("Disconnect on close")])); },
+        startWordcraftSessionFn: discEnv.startWordcraftSessionFn,
+        log: () => {},
+        warn: () => {}
+      });
+      const discStageDir = discSession.staging.dir;
+      discEnv.setDisconnectOnNextList(true);
+      const discCloseRes = await discSession.close({ reason: "SIGINT" });
+      assert.strictEqual(discCloseRes.reason, "SIGINT");
+      await discSession.ended;
+      assert.strictEqual(discEnv.isAppStopped(), true, "owned app must still stop when listDocuments throws during close");
+      assert.strictEqual(fs.existsSync(discStageDir), false, "staging dir must still clean up when listDocuments throws during close");
+      assert.strictEqual(fs.existsSync(discStateFile), false, "state file must be cleared after stopping app");
+
+      let buildStartedResolve = null;
+      let releaseBuild = null;
+      const buildStarted = new Promise((r) => { buildStartedResolve = r; });
+      const midBuildEnv = createFakeWordcraftEnvironment();
+      let buildCount = 0;
+      const midBuildSession = await live.startLiveSession({
+        targetArg: projDir,
+        stagingRootDir: stagingRoot,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "mid-build-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => {
+          buildCount += 1;
+          if (buildCount === 2) {
+            buildStartedResolve();
+            await new Promise((r) => { releaseBuild = r; });
+          }
+          fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml("Build " + buildCount)]));
+        },
+        startWordcraftSessionFn: midBuildEnv.startWordcraftSessionFn,
+        log: () => {},
+        warn: () => {}
+      });
+      midBuildEnv.calls.length = 0;
+      const syncPromise = midBuildSession.syncOnce(["chapters/ch1.md"]);
+      await buildStarted;
+      const closePromise = midBuildSession.close({ reason: "SIGTERM" });
+      releaseBuild();
+      const syncOut = await syncPromise;
+      await closePromise;
+      assert.strictEqual(syncOut.action, "closed", "in-flight sync must abort immediately once close() starts");
+      assert.strictEqual(midBuildEnv.calls.some((c) => c.tool === "open_document" || c.tool === "type_text" || c.tool === "batch"), false);
+
+      const promptEnv = createFakeWordcraftEnvironment();
+      let promptStartedResolve = null;
+      const promptStarted = new Promise((r) => { promptStartedResolve = r; });
+      let promptAborted = false;
+      let promptText = "Initial prompt text.";
+      const promptSession = await live.startLiveSession({
+        targetArg: projDir,
+        stagingRootDir: stagingRoot,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "prompt-abort-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml(promptText)])); },
+        startWordcraftSessionFn: promptEnv.startWordcraftSessionFn,
+        onDirtyBuffer: (info) => new Promise((resolve) => {
+          promptStartedResolve();
+          if (info.signal) {
+            info.signal.addEventListener("abort", () => {
+              promptAborted = true;
+              resolve("keep");
+            }, { once: true });
+          }
+        }),
+        log: () => {},
+        warn: () => {}
+      });
+      const promptDocId = promptSession.getActiveDocId();
+      promptEnv.simulateUserEdit(promptDocId, "Unsaved user typing.");
+      promptText = "Markdown changed while prompt awaits.";
+      const promptSync = promptSession.syncOnce(["chapters/ch1.md"]);
+      await promptStarted;
+      const promptClose = await promptSession.close({ reason: "SIGTERM" });
+      const promptSyncRes = await promptSync;
+      assert.strictEqual(promptAborted, true, "close() must abort pending dirty-buffer prompt instead of deadlocking");
+      assert.strictEqual(promptSyncRes.action, "closed");
+      assert.strictEqual(promptClose.preservedUserEdits, true);
+      assert.strictEqual(promptEnv.docs.some((d) => d.id === promptDocId), true, "aborted prompt must preserve edited staging doc");
+      assert.strictEqual(promptEnv.isAppStopped(), false, "WordCraft stays open to preserve edited doc");
+
+      const emptyOwnedEnv = createFakeWordcraftEnvironment({
+        failOpen: () => (emptyOwnedFailOpen ? "open failed after manual close" : null)
+      });
+      let emptyOwnedFailOpen = false;
+      let emptyText = "Before manual close.";
+      const emptyOwnedSession = await live.startLiveSession({
+        targetArg: projDir,
+        stagingRootDir: stagingRoot,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "empty-owned-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml(emptyText)])); },
+        startWordcraftSessionFn: emptyOwnedEnv.startWordcraftSessionFn,
+        log: () => {},
+        warn: () => {}
+      });
+      emptyOwnedEnv.docs.push({
+        id: 77,
+        title: "important-notes",
+        path: "/home/user/important-notes.docx",
+        dirty: true,
+        active: true,
+        text: "Important user work",
+        undoDepth: 1,
+        appliedRuns: []
+      });
+      emptyOwnedEnv.simulateUserClosesDoc(emptyOwnedSession.getActiveDocId());
+      emptyOwnedFailOpen = true;
+      emptyText = "Trigger sync after staging closed.";
+      await assert.rejects(() => emptyOwnedSession.syncOnce(["chapters/ch1.md"]), /open failed after manual close/);
+      assert.deepStrictEqual(emptyOwnedSession.getOwnedDocIds(), []);
+      await emptyOwnedSession.close({ reason: "SIGINT" });
+      assert.strictEqual(emptyOwnedEnv.isAppStopped(), false, "owned WordCraft must stay open when user doc exists even if ownedDocIds is empty");
+
+      const cliEnv = createFakeWordcraftEnvironment();
+      const fakeCliSig = new EventEmitter();
+      let cliReadyResolve = null;
+      const cliReady = new Promise((r) => { cliReadyResolve = r; });
+      const cliRunPromise = live.runLiveCli([projDir], {
+        stagingRootDir: stagingRoot,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "cli-sig-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        signalTarget: fakeCliSig,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml("CLI sig")])); },
+        startWordcraftSessionFn: cliEnv.startWordcraftSessionFn,
+        log: (m) => { if (/Live preview \(experimental\) ready/.test(m)) cliReadyResolve(); },
+        warn: () => {}
+      });
+      await cliReady;
+      fakeCliSig.emit("SIGINT");
+      const cliExitCode = await cliRunPromise;
+      assert.strictEqual(cliExitCode, 130, "runLiveCli must exit 130 on SIGINT");
+      assert.strictEqual(cliEnv.isAppStopped(), true);
+
+      const startupSigEnv = createFakeWordcraftEnvironment();
+      const fakeStartupSig = new EventEmitter();
+      let startupBuildStarted = null;
+      let releaseStartupBuild = null;
+      const startupBuildReady = new Promise((r) => { startupBuildStarted = r; });
+      const startupCliPromise = live.runLiveCli([projDir], {
+        stagingRootDir: stagingRoot,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "startup-sig-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        signalTarget: fakeStartupSig,
+        buildDocxFn: async (_dir, opts) => {
+          startupBuildStarted();
+          await new Promise((r) => { releaseStartupBuild = r; });
+          fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml("Startup sig")]));
+        },
+        startWordcraftSessionFn: startupSigEnv.startWordcraftSessionFn,
+        log: () => {},
+        warn: () => {}
+      });
+      await startupBuildReady;
+      fakeStartupSig.emit("SIGTERM");
+      releaseStartupBuild();
+      const startupCode = await startupCliPromise;
+      assert.strictEqual(startupCode, 143, "runLiveCli interrupted during startup build must exit 143 without launching WordCraft");
+      assert.strictEqual(startupSigEnv.calls.length, 0);
     });
 
     console.log("\nAll " + passed + " live preview tests passed!");
