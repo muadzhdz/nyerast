@@ -1822,6 +1822,166 @@ async function runTests() {
       assert.strictEqual(startupSigEnv.calls.length, 0);
     });
 
+    await check("instance reuse, process listing, watcher paths, debounce parsing, and patch guards handle edge cases", async () => {
+      assert.match(live.parseLiveCliArgs(["--debounce="]).error, /Invalid value/i);
+      assert.match(live.parseLiveCliArgs(["--debounce", "   "]).error, /Invalid value/i);
+      assert.match(live.parseLiveCliArgs(["--debounce", "2147483648"]).error, /Invalid value/i);
+
+      assert.strictEqual(live.extractControlPortFromArgs('wordcraft.exe --control="7988"'), 7988);
+      assert.strictEqual(live.extractControlPortFromArgs("wordcraft.exe --control '7989'"), 7989);
+
+      let posixCmd = null;
+      const posixList = live.listRunningWordcraftProcesses({
+        platform: "darwin",
+        execFn: (bin, args) => {
+          posixCmd = { bin, args };
+          return { status: 0, stdout: "  321 /Users/Long Name/WordCraft.app/Contents/MacOS/WordCraft --control 7990\n" };
+        }
+      });
+      assert.deepStrictEqual(posixCmd, { bin: "ps", args: ["-ww", "-eo", "pid=,args="] });
+      assert.deepStrictEqual(posixList, [
+        { pid: 321, args: "/Users/Long Name/WordCraft.app/Contents/MacOS/WordCraft --control 7990", controlPort: 7990 }
+      ]);
+
+      let winCmd = null;
+      const winList = live.listRunningWordcraftProcesses({
+        platform: "win32",
+        appBin: "C:\\Tools\\wordcraft-beta.exe",
+        execFn: (bin, args) => {
+          winCmd = { bin, args };
+          return {
+            status: 0,
+            stdout: "612\twordcraft-beta.exe\t\"C:\\Tools\\wordcraft-beta.exe\" --control=\"8011\"\r\n"
+          };
+        }
+      });
+      assert.strictEqual(winCmd.bin, "powershell");
+      assert.match(winCmd.args[3], /-Filter "Name='wordcraft\.exe' OR Name='wordcraft' OR Name='wordcraft-beta\.exe'"/);
+      assert.deepStrictEqual(winList, [
+        { pid: 612, args: '"C:\\Tools\\wordcraft-beta.exe" --control="8011"', controlPort: 8011 }
+      ]);
+
+      let portInUseLaunches = 0;
+      await assert.rejects(
+        () => live.acquireWordcraftConnection({
+          skipInstallCheck: true,
+          port: 7991,
+          stateFile: path.join(tmpDir, "occupied-port-state.json"),
+          wordcraftConfigDirs: [],
+          listProcessesFn: () => [],
+          probeFn: async () => true,
+          connectWordcraftFn: async () => { throw new Error("Timed out connecting"); },
+          startWordcraftSessionFn: async () => { portInUseLaunches += 1; }
+        }),
+        (err) => err.code === "WORDCRAFT_PORT_IN_USE" && /7991/.test(err.message)
+      );
+      assert.strictEqual(portInUseLaunches, 0, "occupied non-WordCraft --port must fail fast without spawning WordCraft");
+
+      const closeEvents = [];
+      const bridgeStateFile = path.join(tmpDir, "bridge-state.json");
+      live.writeInstanceState(bridgeStateFile, { host: "127.0.0.1", port: 7992, pid: 101, launchedByNyerast: false });
+      const winEnv = createFakeWordcraftEnvironment();
+      const acquired = await live.acquireWordcraftConnection({
+        skipInstallCheck: true,
+        stateFile: bridgeStateFile,
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [{ pid: 202, args: "wordcraft --control 7993", controlPort: 7993 }],
+        probeFn: async () => true,
+        onClose: (err) => closeEvents.push(err ? err.message : "closed"),
+        connectWordcraftFn: async (opts) => {
+          if (opts.port === 7992) {
+            if (typeof opts.onClose === "function") opts.onClose(new Error("failed-candidate-close"));
+            throw new Error("not wordcraft");
+          }
+          const conn = await winEnv.connectWordcraftFn(opts);
+          if (typeof opts.onClose === "function") opts.onClose(new Error("early-winner-disconnect"));
+          return conn;
+        }
+      });
+      assert.strictEqual(acquired.port, 7993);
+      assert.deepStrictEqual(closeEvents, ["early-winner-disconnect"], "failed candidate close must never leak; winning early close must replay");
+      let replayedErr = null;
+      await new Promise((resolve) => {
+        acquired.onClientClose((err) => {
+          replayedErr = err ? err.message : null;
+          resolve();
+        });
+      });
+      assert.strictEqual(replayedErr, "early-winner-disconnect");
+
+      assert.strictEqual(
+        live.planPatchOperations([{
+          type: "deleteParagraph",
+          prevIndex: 1,
+          find: "After section break"
+        }], {
+          prevBlocks: [
+            { kind: "paragraph", features: ["section"] },
+            { kind: "paragraph", features: [] }
+          ]
+        }).ok,
+        false,
+        "deleting paragraph directly after section-break paragraph must fall back to reload"
+      );
+
+      const wrappedBatchFail = await live.applyPatchOperations({
+        callTool: async () => ({
+          isError: false,
+          text: JSON.stringify({ results: [{ command: "para.style", ok: false, error: "unknown style" }] }),
+          json: { results: [{ command: "para.style", ok: false, error: "unknown style" }] }
+        })
+      }, [{ tool: "batch", args: { commands: [{ command: "para.style", params: { style: "Missing" } }] } }]);
+      assert.strictEqual(wrappedBatchFail.ok, false);
+      assert.strictEqual(wrappedBatchFail.reason, "batch-command-failed");
+
+      const tmpProjParent = path.join(tmpDir, "tmp", "nested-project");
+      fs.mkdirSync(path.join(tmpProjParent, "chapters"), { recursive: true });
+      fs.writeFileSync(path.join(tmpProjParent, "metadata.yml"), 'title: "Tmp Path Test"\n', "utf8");
+      fs.writeFileSync(path.join(tmpProjParent, "chapters", "ch1.md"), "# Ch1\n\nBody.\n", "utf8");
+      const watchReg = createFakeWatcherRegistry();
+      const watchEvents = [];
+      const watchEnv = createFakeWordcraftEnvironment();
+      let watchRev = 1;
+      const watchSession = await live.startLiveSession({
+        targetArg: tmpProjParent,
+        stagingRootDir: path.join(tmpDir, "staging-watch-paths"),
+        debounceMs: 15,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "watch-paths-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watchFn: watchReg.watchFn,
+        buildDocxFn: async (_dir, opts) => {
+          fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml("Watch rev " + watchRev)]));
+        },
+        startWordcraftSessionFn: watchEnv.startWordcraftSessionFn,
+        onEvent: (ev) => { if (ev.changedFiles) watchEvents.push(ev.changedFiles); },
+        log: () => {},
+        warn: () => {}
+      });
+      watchRev = 2;
+      watchReg.emitChange("ch1.md", path.join(tmpProjParent, "chapters"));
+      await watchSession.scheduler.waitIdle();
+      assert.deepStrictEqual(watchEvents[0], ["chapters/ch1.md"], "subdir watcher must preserve relative directory prefix");
+
+      watchRev = 3;
+      watchReg.emitChange(null, path.join(tmpProjParent, "chapters"));
+      await watchSession.scheduler.waitIdle();
+      assert.deepStrictEqual(watchEvents[1], ["chapters/*"], "null filename in content subdir must still trigger rebuild");
+
+      watchRev = 4;
+      assert.strictEqual(
+        watchSession.triggerChange(path.join(tmpProjParent, "chapters", "ch1.md")),
+        true,
+        "absolute path inside a project located under /tmp must not be ignored"
+      );
+      await watchSession.scheduler.waitIdle();
+      assert.deepStrictEqual(watchEvents[2], ["chapters/ch1.md"]);
+
+      await watchSession.close();
+    });
+
     console.log("\nAll " + passed + " live preview tests passed!");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
