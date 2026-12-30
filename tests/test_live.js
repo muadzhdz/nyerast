@@ -133,7 +133,12 @@ function createFakeWordcraftEnvironment(config = {}) {
     active: Boolean(d.active),
     text: d.text !== undefined ? d.text : "User document content.",
     undoDepth: d.undoDepth !== undefined ? d.undoDepth : 0,
-    appliedRuns: []
+    appliedRuns: [],
+    tracking: false,
+    revisions: 0,
+    reviewSnapshot: null,
+    selection: null,
+    selectionOccurrence: 1
   }));
   const calls = [];
   const onCloseCallbacks = [];
@@ -176,6 +181,23 @@ function createFakeWordcraftEnvironment(config = {}) {
       return docs.find((d) => d.id === docId) || null;
     }
     return docs.find((d) => d.active) || docs[0] || null;
+  };
+
+  const replaceNth = (text, find, replace, occurrence) => {
+    let idx = -1;
+    let from = 0;
+    for (let i = 0; i < (occurrence || 1); i++) {
+      idx = text.indexOf(find, from);
+      if (idx === -1) return text;
+      from = idx + 1;
+    }
+    return text.slice(0, idx) + replace + text.slice(idx + find.length);
+  };
+  const noteTrackedMutation = (target) => {
+    if (target.tracking) {
+      if (target.revisions === 0) target.reviewSnapshot = target.text;
+      target.revisions += 1;
+    }
   };
 
   const capabilities = Object.assign({
@@ -255,7 +277,12 @@ function createFakeWordcraftEnvironment(config = {}) {
         active: !openLeavesInactive,
         text,
         undoDepth: 0,
-        appliedRuns: []
+        appliedRuns: [],
+        tracking: false,
+        revisions: 0,
+        reviewSnapshot: null,
+        selection: null,
+        selectionOccurrence: 1
       });
       if (config.clearBackstageOnOpen) {
         uiState = { tab: "Home", pages: [{ index: 1 }] };
@@ -277,14 +304,16 @@ function createFakeWordcraftEnvironment(config = {}) {
         throw new Error(msg);
       }
       target.selection = args.text;
+      target.selectionOccurrence = args.occurrence || 1;
       return okResult({ selected: args.text });
     }
 
     if (name === "type_text") {
       const target = findDoc(args.doc);
       if (!target) return errResult("no document");
+      noteTrackedMutation(target);
       if (target.selection) {
-        target.text = target.text.replace(target.selection, () => args.text);
+        target.text = replaceNth(target.text, target.selection, args.text, target.selectionOccurrence);
         target.selection = null;
       } else {
         target.text += args.text;
@@ -313,6 +342,7 @@ function createFakeWordcraftEnvironment(config = {}) {
     if (name === "batch") {
       const target = findDoc(args.doc);
       if (!target) return errResult("no document");
+      noteTrackedMutation(target);
       const results = [];
       let currentProps = {};
       let currentCharStyle = null;
@@ -346,6 +376,14 @@ function createFakeWordcraftEnvironment(config = {}) {
           ));
         } else if (item.command === "text.backspace") {
           backspaceCount += 1;
+        } else if (item.command === "references.footnote" || item.command === "references.endnote") {
+          insertedRuns.push({ text: "", footnote: item.params && item.params.text });
+        } else if (item.command === "insert.equation") {
+          insertedRuns.push({ text: "", equation: item.params && item.params.linear });
+        } else if (item.command === "insert.link") {
+          insertedRuns.push({ text: (item.params && item.params.text) || "", link: item.params && (item.params.url || item.params.anchor) });
+        } else if (item.command === "insert.picture") {
+          insertedRuns.push({ text: "", picture: true });
         }
         results.push({ command: item.command, ok: true });
       }
@@ -353,9 +391,9 @@ function createFakeWordcraftEnvironment(config = {}) {
       if (insertedRuns.length > 0) {
         const joined = insertedRuns.map((r) => r.text).join("");
         if (isInsertAfter && target.selection) {
-          target.text = target.text.replace(target.selection, () => target.selection + "\n" + joined);
+          target.text = replaceNth(target.text, target.selection, target.selection + "\n" + joined, target.selectionOccurrence);
         } else if (target.selection) {
-          target.text = target.text.replace(target.selection, () => joined);
+          target.text = replaceNth(target.text, target.selection, joined, target.selectionOccurrence);
         } else {
           target.text += joined;
         }
@@ -422,7 +460,12 @@ function createFakeWordcraftEnvironment(config = {}) {
             active: true,
             text: "",
             undoDepth: 0,
-            appliedRuns: []
+            appliedRuns: [],
+            tracking: false,
+            revisions: 0,
+            reviewSnapshot: null,
+            selection: null,
+            selectionOccurrence: 1
           });
         } else if (!docs.some((d) => d.active)) {
           docs[docs.length - 1].active = true;
@@ -433,6 +476,36 @@ function createFakeWordcraftEnvironment(config = {}) {
           active: activeDoc ? activeDoc.id : null,
           documents: snapshotDocs()
         });
+      }
+      if (cmd === "review.trackChanges") {
+        const target = findDoc(args.doc);
+        if (!target) return errResult("no document");
+        target.tracking = Boolean(params.value);
+        return okResult({ tracking: target.tracking });
+      }
+      if (cmd === "file.inspect") {
+        const target = findDoc(args.doc);
+        if (!target) return errResult("no document");
+        return okResult({ found: { revisions: target.revisions } });
+      }
+      if (cmd === "review.acceptAll") {
+        const target = findDoc(args.doc);
+        if (!target) return errResult("no document");
+        target.revisions = 0;
+        target.reviewSnapshot = null;
+        target.undoDepth += 1;
+        if (params.stopTracking) target.tracking = false;
+        return okResult({ ok: true });
+      }
+      if (cmd === "review.rejectAll") {
+        const target = findDoc(args.doc);
+        if (!target) return errResult("no document");
+        if (target.reviewSnapshot !== null) target.text = target.reviewSnapshot;
+        target.revisions = 0;
+        target.reviewSnapshot = null;
+        target.undoDepth += 1;
+        if (params.stopTracking) target.tracking = false;
+        return okResult({ ok: true });
       }
       return okResult({ ok: true });
     }
@@ -564,6 +637,11 @@ async function runTests() {
       assert.match(live.parseLiveCliArgs(["--port", "99999"]).error, /Invalid WordCraft control port/i);
       assert.match(live.parseLiveCliArgs(["--debounce", "-5"]).error, /Invalid value/i);
       assert.match(live.parseLiveCliArgs(["--unknown"]).error, /Unknown option/i);
+      assert.strictEqual(live.parseLiveCliArgs(["--review"]).review, true);
+      assert.match(live.parseLiveCliArgs(["--review", "--reload-only"]).error, /Cannot combine --review and --reload-only/);
+      assert.match(helpParsed.usage, /--review/);
+      assert.match(helpParsed.usage, /tracked changes/i);
+      assert.match(helpParsed.usage, /second window/i);
 
       const cliHelp = spawnSync(process.execPath, [path.join(__dirname, "../bin/nyerast.js"), "live", "--help"], {
         encoding: "utf8"
@@ -634,7 +712,7 @@ async function runTests() {
       await scheduler.dispose();
     });
 
-    await check("patch-to-tool mapper preserves formatted bibliography runs and falls back on unsupported formatting", () => {
+    await check("patch-to-tool mapper preserves formatted bibliography runs and holds unsupported formatting", () => {
       const bibPatch = {
         type: "insertParagraph",
         nextIndex: 4,
@@ -655,9 +733,10 @@ async function runTests() {
       });
       assert.strictEqual(plan.operations[1].tool, "batch");
       const cmds = plan.operations[1].args.commands;
-      assert.deepStrictEqual(cmds.slice(0, 3), [
+      assert.deepStrictEqual(cmds.slice(0, 4), [
         { command: "select.collapse", params: { end: true } },
         { command: "text.newParagraph", params: {} },
+        { command: "para.reset", params: {} },
         { command: "para.style", params: { style: "Bibliography" } }
       ]);
       const italicIdx = cmds.findIndex((c) => c.command === "format.set" && c.params.props.italic === true);
@@ -693,7 +772,7 @@ async function runTests() {
           runs: [{ text: "Red", color: "FF0000" }]
         }]).ok,
         false,
-        "unsupported run property must fall back to reload"
+        "unsupported run property must be held, not reloaded"
       );
       assert.strictEqual(
         live.planPatchOperations([{
@@ -705,7 +784,7 @@ async function runTests() {
           runs: [{ text: "Weird", underline: "dottedHeavy" }]
         }]).ok,
         false,
-        "unsupported underline variant must fall back to reload"
+        "unsupported underline variant must be held, not reloaded"
       );
       assert.strictEqual(
         live.planPatchOperations([{
@@ -713,21 +792,19 @@ async function runTests() {
           prevIndex: 0,
           find: "First block"
         }]).ok,
-        false,
-        "deleting block 0 must fall back to reload"
+        true,
+        "deleting the first paragraph patches in place"
       );
+      assert.strictEqual(live.isReviewablePatch({ type: "insertParagraph", runs: [{ text: "x" }] }), true);
+      assert.strictEqual(live.isReviewablePatch({ type: "insertTable", rows: [] }), false);
       assert.strictEqual(
-        live.planPatchOperations([{
-          type: "deleteParagraph",
-          prevIndex: 1,
-          find: "After table"
-        }], { prevBlocks: [{ kind: "table" }, { kind: "paragraph" }] }).ok,
+        live.isReviewablePatch({ type: "replaceParagraph", runs: [{ text: "x", footnote: { text: "n" } }] }),
         false,
-        "deleting paragraph directly after table must fall back to reload"
+        "footnote inserts are not tracked by WordCraft, so they cannot be proposed for review"
       );
     });
 
-    await check("live session applies formatted bibliography patch and falls back to reload on tool failure or --reload-only", async () => {
+    await check("live session patches bibliography in the same window, holds on tool failure, and reloads only with --reload-only", async () => {
       const projDir = makeProjectFixture(tmpDir, "proj-bib-patch");
       const baseBlocks = [
         paraXml("Introduction", "Heading1"),
@@ -786,10 +863,15 @@ async function runTests() {
       env.setFailBatchOnCommand("para.style");
       const brokenPatchBlocks = withBibBlocks.concat([paraXml("Another paragraph.", "BodyText")]);
       stageBytes = buildDocxBytes(brokenPatchBlocks);
-      const fallbackRes = await session.syncOnce(["chapters/ch1.md"]);
-      assert.strictEqual(fallbackRes.action, "reload", "batch failure must fall back to full revision reload");
-      assert.notStrictEqual(session.getActiveDocId(), initialDocId);
-      assert.strictEqual(env.docs.some((d) => d.id === initialDocId), false, "old staging doc must be force-closed after reload");
+      const callsBeforeHold = env.calls.length;
+      const heldRes = await session.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(heldRes.action, "held", "batch failure must hold the change, never open a second window");
+      assert.strictEqual(session.getActiveDocId(), initialDocId, "held change keeps the same staging window");
+      assert.strictEqual(
+        env.calls.slice(callsBeforeHold).some((c) => c.tool === "open_document"),
+        false,
+        "default path must never open a new revision document"
+      );
 
       env.setFailBatchOnCommand(null);
       await session.close();
@@ -1337,7 +1419,7 @@ async function runTests() {
       await recoverSession.close();
     });
 
-    await check("open -> patch -> patch -> reload -> shutdown force-closes staging doc with no warning, while genuine post-reload user edit is still protected", async () => {
+    await check("open -> patch -> patch -> table patch -> shutdown force-closes staging doc with no warning, while genuine user edit is still protected", async () => {
       const projDir = makeProjectFixture(tmpDir, "proj-patch-reload-shutdown");
       const userDoc = { id: 2, path: "/home/user/user-doc.docx", dirty: false, active: true, text: "Pre-existing user document." };
 
@@ -1393,17 +1475,20 @@ async function runTests() {
       assert.strictEqual(cleanSession.getActiveDocId(), 3);
       assert.strictEqual(cleanEnv.docs.find((d) => d.id === 3).undoDepth, 2);
 
-      // Round 3: structural/citation change with table/field -> reload to new revision id 4
+      // Round 3: table + citation paragraph patch into the same window
       blocks = blocks.concat([
         "<w:tbl><w:tr><w:tc>" + paraXml("Lamport (1994)") + "</w:tc></w:tr></w:tbl>",
         paraXml("Sistem penulisan dokumen dibahas oleh Lamport (1994).")
       ]);
+      const opensBeforeR3 = cleanEnv.calls.filter((c) => c.tool === "open_document").length;
       const r3 = await cleanSession.syncOnce(["chapters/ch1.md", "references.bib"]);
-      assert.strictEqual(r3.action, "reload");
-      assert.strictEqual(cleanSession.getActiveDocId(), 4, "reload must switch active staging doc to id 4");
-      assert.strictEqual(cleanEnv.docs.some((d) => d.id === 3), false, "superseded staging doc id 3 must be closed");
-      assert.strictEqual(cleanEnv.docs.find((d) => d.id === 4).dirty, false);
-      assert.strictEqual(cleanEnv.docs.find((d) => d.id === 4).undoDepth, 0);
+      assert.strictEqual(r3.action, "patch", "table insert must patch in place, never open a second window");
+      assert.strictEqual(cleanSession.getActiveDocId(), 3, "same staging window must stay active");
+      assert.strictEqual(
+        cleanEnv.calls.filter((c) => c.tool === "open_document").length,
+        opensBeforeR3,
+        "default save path must not open a new revision document"
+      );
 
       // Also verify CRLF line-ending differences in get_text do not cause false positives
       const origGetText = cleanEnv.client.getText;
@@ -1419,17 +1504,17 @@ async function runTests() {
         return res;
       };
 
-      // Shutdown on SIGINT: staging doc id 4 must force-close with zero warnings
+      // Shutdown on SIGINT: staging doc id 3 must force-close with zero warnings
       const closeRes = await cleanSession.close({ reason: "SIGINT" });
       assert.strictEqual(closeRes.preservedUserEdits, false);
       assert.deepStrictEqual(cleanWarnings, [], "no dirty-buffer warning should be emitted when user never edited staging doc");
-      assert.strictEqual(cleanEnv.docs.some((d) => d.id === 4), false, "staging doc id 4 must be closed on SIGINT");
+      assert.strictEqual(cleanEnv.docs.some((d) => d.id === 3), false, "staging doc id 3 must be closed on SIGINT");
       assert.strictEqual(cleanEnv.docs.some((d) => d.id === 2), true, "pre-existing user doc id 2 must remain open untouched");
       assert.strictEqual(cleanEnv.isAppStopped(), false, "reused WordCraft instance must stay running");
-      const forceCloseId4 = cleanEnv.calls.find(
-        (c) => c.tool === "execute" && c.args.command === "file.closeDocument" && c.args.params && c.args.params.id === 4 && c.args.params.force === true
+      const forceCloseId3 = cleanEnv.calls.find(
+        (c) => c.tool === "execute" && c.args.command === "file.closeDocument" && c.args.params && c.args.params.id === 3 && c.args.params.force === true
       );
-      assert.ok(forceCloseId4, "shutdown must call file.closeDocument({ id: 4, force: true })");
+      assert.ok(forceCloseId3, "shutdown must call file.closeDocument({ id: 3, force: true })");
 
       // 2) Same sequence with a genuine direct user edit on reloaded doc id 4 (e.g. stray keystroke 'a')
       const editedEnv = createFakeWordcraftEnvironment({
@@ -1464,28 +1549,27 @@ async function runTests() {
       editBlocks = editBlocks.concat([paraXml("Paragraf tambahan baru.")]);
       assert.strictEqual((await editedSession.syncOnce(["chapters/ch1.md"])).action, "patch");
       editBlocks = editBlocks.concat(["<w:tbl><w:tr><w:tc>" + paraXml("Lamport (1994)") + "</w:tc></w:tr></w:tbl>"]);
-      assert.strictEqual((await editedSession.syncOnce(["chapters/ch1.md", "references.bib"])).action, "reload");
-      assert.strictEqual(editedSession.getActiveDocId(), 4);
+      assert.strictEqual((await editedSession.syncOnce(["chapters/ch1.md", "references.bib"])).action, "patch");
+      assert.strictEqual(editedSession.getActiveDocId(), 3);
 
-      // Simulate genuine stray keystroke 'a' typed directly in WordCraft doc id 4
-      const doc4 = editedEnv.docs.find((d) => d.id === 4);
-      editedEnv.simulateUserEdit(4, "a" + doc4.text);
+      // Simulate genuine stray keystroke 'a' typed directly in WordCraft doc id 3
+      const doc3 = editedEnv.docs.find((d) => d.id === 3);
+      editedEnv.simulateUserEdit(3, "a" + doc3.text);
 
       const editedClose = await editedSession.close({ reason: "SIGINT" });
-      assert.strictEqual(editedClose.preservedUserEdits, true, "genuine post-reload direct edit must be detected");
-      assert.strictEqual(editedEnv.docs.some((d) => d.id === 4), true, "edited staging doc id 4 must NEVER be silently discarded");
+      assert.strictEqual(editedClose.preservedUserEdits, true, "genuine direct edit must be detected");
+      assert.strictEqual(editedEnv.docs.some((d) => d.id === 3), true, "edited staging doc id 3 must NEVER be silently discarded");
       assert.strictEqual(editedEnv.docs.some((d) => d.id === 2), true, "user doc id 2 must remain open untouched");
       assert.ok(
         editedWarnings.some((w) =>
-          /Left staging document \(id 4\)/.test(w) &&
-          /document-marked-dirty/.test(w) &&
+          /Left staging document \(id 3\)/.test(w) &&
           /content-modified/.test(w) &&
           /undo-history-changed/.test(w)
         ),
         "shutdown warning must report all triggered dirty-detection signals: " + JSON.stringify(editedWarnings)
       );
 
-      // 3) Partial patch mutation followed by failed reload fallback must not false-fire dirty detection on shutdown
+      // 3) Partial patch mutation followed by a held change must not false-fire dirty detection on shutdown
       let openShouldFail = false;
       const partialEnv = createFakeWordcraftEnvironment({
         startDocId: 3,
@@ -1512,7 +1596,7 @@ async function runTests() {
         warn: (m) => partialWarnings.push(m)
       });
 
-      // Two patches: first succeeds (mutating doc 3), second fails select_text; fallback open also fails
+      // Two patches: first succeeds (mutating doc 3), second fails select_text; change is held
       let selectCalls = 0;
       const rawCallTool = partialEnv.client.callTool;
       partialEnv.client.callTool = async (name, args, reqOpts) => {
@@ -1530,12 +1614,15 @@ async function runTests() {
         paraXml("Alpha paragraph updated."),
         paraXml("Beta paragraph updated.")
       ];
-      await assert.rejects(() => partialSession.syncOnce(["chapters/ch1.md"]), /simulated open failure/);
+      const partialRes = await partialSession.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(partialRes.action, "held", "patch failure holds instead of opening a second window");
+      assert.strictEqual(partialEnv.calls.some((c) => c.tool === "open_document" && /Document-r/.test(String(c.args.path || "")) && c.args.path !== partialEnv.docs[1].path), false);
       assert.strictEqual(partialEnv.docs.find((d) => d.id === 3).dirty, true, "first patch mutated doc 3 before failure");
 
       const partialClose = await partialSession.close({ reason: "SIGINT" });
       assert.strictEqual(partialClose.preservedUserEdits, false, "Nyerast's own aborted patch must not false-trigger user-edit warning");
-      assert.deepStrictEqual(partialWarnings, []);
+      assert.ok(partialWarnings.some((w) => /No second window was opened/.test(w)));
+      assert.strictEqual(partialWarnings.some((w) => /Left staging document/.test(w)), false);
       assert.strictEqual(partialEnv.docs.some((d) => d.id === 3), false, "doc 3 must close cleanly on shutdown");
     });
 
@@ -1946,8 +2033,8 @@ async function runTests() {
             { kind: "paragraph", features: [] }
           ]
         }).ok,
-        false,
-        "deleting paragraph directly after section-break paragraph must fall back to reload"
+        true,
+        "deleting paragraph after a section break patches in place"
       );
 
       const wrappedBatchFail = await live.applyPatchOperations({
@@ -2008,7 +2095,7 @@ async function runTests() {
       await watchSession.close();
     });
 
-    await check("patch sync opens/closes no windows, reload defers baseline past close with switch fallbacks, and tolerates close or baseline failures", async () => {
+    await check("patch sync opens/closes no windows, explicit reload defers baseline past close with switch fallbacks, and tolerates close or baseline failures", async () => {
       const projDir = makeProjectFixture(tmpDir, "proj-reload-window-ux");
       const stagingRoot = path.join(tmpDir, "staging-reload-window-ux");
 
@@ -2047,19 +2134,14 @@ async function runTests() {
 
       patchEnv.calls.length = 0;
       patchBlocks = patchBlocks.concat(["<w:tbl><w:tr><w:tc>" + paraXml("Cell") + "</w:tc></w:tr></w:tbl>"]);
-      const directReloadRes = await patchSession.syncOnce(["chapters/ch1.md"]);
-      assert.strictEqual(directReloadRes.action, "reload");
-      const reloadedId = patchSession.getActiveDocId();
-      assert.notStrictEqual(reloadedId, patchDocId);
-      const dOpenIdx = patchEnv.calls.findIndex((c) => c.tool === "open_document");
-      const dCloseIdx = patchEnv.calls.findIndex((c) => c.tool === "execute" && c.args.command === "file.closeDocument");
-      const dTextIdx = patchEnv.calls.findIndex((c) => c.tool === "get_text" && c.args.doc === reloadedId);
-      const dUndoIdx = patchEnv.calls.findIndex((c) => c.tool === "execute" && c.args.command === "edit.undoHistory" && c.args.doc === reloadedId);
-      assert.ok(dOpenIdx !== -1 && dCloseIdx > dOpenIdx && dTextIdx > dCloseIdx && dUndoIdx > dCloseIdx);
+      const tablePatchRes = await patchSession.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(tablePatchRes.action, "patch", "table insert patches in the same window");
+      assert.strictEqual(patchSession.getActiveDocId(), patchDocId);
+      assert.strictEqual(patchEnv.calls.some((c) => c.tool === "open_document"), false,
+        "default save path must never open a second revision window");
       assert.strictEqual(
-        patchEnv.calls.some((c) => c.tool === "execute" && c.args.command === "view.switchWindows"),
-        false,
-        "already-active open must not call view.switchWindows"
+        patchEnv.calls.some((c) => c.tool === "execute" && c.args.command === "file.closeDocument"),
+        false
       );
       await patchSession.close();
 
@@ -2221,6 +2303,126 @@ async function runTests() {
       const errClose = await errSession.close({ reason: "SIGINT" });
       assert.strictEqual(errClose.preservedUserEdits, false);
       assert.strictEqual(errEnv.docs.some((d) => d.id === errDoc4), false, "new active doc must close cleanly on exit");
+    });
+
+
+    await check("review mode proposes native tracked changes; accept and reject resolve in the same window", async () => {
+      const projDir = makeProjectFixture(tmpDir, "proj-review");
+      const env = createFakeWordcraftEnvironment();
+      const logs = [];
+      let blocks = [paraXml("Introduction", "Heading1"), paraXml("Original sentence here.")];
+      let heldChoice = "hold";
+      const heldInfos = [];
+      const session = await live.startLiveSession({
+        targetArg: projDir,
+        stagingRootDir: path.join(tmpDir, "staging-review"),
+        review: true,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "review-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes(blocks)); },
+        startWordcraftSessionFn: env.startWordcraftSessionFn,
+        onHeldChange: async (info) => { heldInfos.push(info); return heldChoice; },
+        log: (m) => logs.push(m),
+        warn: () => {}
+      });
+      const docId = session.getActiveDocId();
+      const doc = () => env.docs.find((d) => d.id === docId);
+      assert.strictEqual(session.isReview(), true);
+
+      env.calls.length = 0;
+      blocks = [paraXml("Introduction", "Heading1"), paraXml("Revised sentence here.")];
+      const proposed = await session.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(proposed.action, "review");
+      assert.strictEqual(session.hasPendingReview(), true);
+      assert.strictEqual(doc().tracking, true, "native WordCraft track changes must be on");
+      assert.ok(doc().revisions > 0, "proposal must exist as tracked revisions");
+      assert.strictEqual(env.calls.some((c) => c.tool === "open_document"), false,
+        "review proposal must not open a second window");
+      assert.ok(logs.some((m) => /Review tab/.test(m) && /Accept/.test(m) && /Reject/.test(m)));
+
+      const revisionsBefore = doc().revisions;
+      const heldPending = await session.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(heldPending.action, "held", "pending proposal must not be stacked");
+      assert.strictEqual(doc().revisions, revisionsBefore);
+
+      await env.client.execute("review.acceptAll", {}, { doc: docId });
+      const accepted = await session.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(accepted.action, "none");
+      assert.strictEqual(session.hasPendingReview(), false);
+      assert.match(doc().text, /Revised sentence here\./);
+
+      blocks = [paraXml("Introduction", "Heading1"), paraXml("Another sentence entirely.")];
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "review");
+      await env.client.execute("review.rejectAll", {}, { doc: docId });
+      const rejected = await session.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(rejected.action, "none");
+      assert.strictEqual(rejected.reason, "review-rejected");
+      assert.match(doc().text, /Revised sentence here\./, "reject restores the previous preview exactly");
+      assert.strictEqual(session.hasPendingReview(), false);
+
+      // Editing the source again re-proposes; accept it, then a table
+      // insert cannot be tracked by WordCraft and must be held for a choice.
+      blocks = [paraXml("Introduction", "Heading1"), paraXml("Final sentence here.")];
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "review");
+      await env.client.execute("review.acceptAll", {}, { doc: docId });
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "none");
+
+      blocks = blocks.concat(["<w:tbl><w:tr><w:tc>" + paraXml("Cell") + "</w:tc></w:tr></w:tbl>"]);
+      env.calls.length = 0;
+      const heldTable = await session.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(heldTable.action, "held", "untrackable table insert must be held in review mode");
+      assert.strictEqual(heldInfos[heldInfos.length - 1].allowApply, true);
+      assert.strictEqual(env.calls.some((c) => c.tool === "open_document"), false);
+
+      heldChoice = "apply";
+      const appliedTable = await session.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(appliedTable.action, "patch", "explicit apply-without-review patches in place");
+      assert.strictEqual(session.getActiveDocId(), docId);
+      await session.close();
+    });
+
+    await check("held change asks for an explicit choice and only reloads on explicit approval", async () => {
+      const projDir = makeProjectFixture(tmpDir, "proj-held");
+      const env = createFakeWordcraftEnvironment();
+      let styles = STYLES;
+      let choice = "hold";
+      const infos = [];
+      const session = await live.startLiveSession({
+        targetArg: projDir,
+        stagingRootDir: path.join(tmpDir, "staging-held"),
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "held-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => {
+          fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml("Held sentence.")], { styles }));
+        },
+        startWordcraftSessionFn: env.startWordcraftSessionFn,
+        onHeldChange: async (info) => { infos.push(info); return choice; },
+        log: () => {},
+        warn: () => {}
+      });
+      const docId = session.getActiveDocId();
+      styles = STYLES.replace("Normal", "Body");
+      env.calls.length = 0;
+      const held = await session.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(held.action, "held", "styles.xml change cannot patch and must be held");
+      assert.strictEqual(session.getActiveDocId(), docId);
+      assert.strictEqual(env.calls.some((c) => c.tool === "open_document"), false,
+        "held change must never open a second window by default");
+      assert.ok(infos.length >= 1 && /document part change/.test(infos[0].detail));
+
+      choice = "reload";
+      const reloaded = await session.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(reloaded.action, "reload", "explicit reload choice may replace the preview");
+      assert.notStrictEqual(session.getActiveDocId(), docId);
+      await session.close();
     });
 
     console.log("\nAll " + passed + " live preview tests passed!");

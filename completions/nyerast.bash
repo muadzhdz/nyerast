@@ -96,7 +96,7 @@ _nyerast_completions() {
             ;;
         live)
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=( $(compgen -W "--reload-only --page-numbers --debounce --port --connect -h --help" -- "$cur") )
+                COMPREPLY=( $(compgen -W "--review --reload-only --page-numbers --debounce --port --connect -h --help" -- "$cur") )
             else
                 COMPREPLY=( $(compgen -d -- "$cur") )
             fi

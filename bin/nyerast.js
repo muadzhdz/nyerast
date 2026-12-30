@@ -124,7 +124,8 @@ function showHelp() {
     -o <file>, --append     Target file and append mode for import
     --docker                Build/setup inside the published Docker image (ghcr.io/muadzhdz/nyerast)
     --nix                   Write a flake.nix into this project (setup --nix)
-    --reload-only           Always reload staging revisions during nyerast live (experimental)
+    --review                Propose nyerast live saves as WordCraft tracked changes to accept/reject (experimental)
+    --reload-only           Always reload staging revisions during nyerast live; briefly opens a second window (experimental)
 
   EXAMPLES:
     nyerast init my-thesis --preset standard

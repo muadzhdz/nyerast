@@ -92,12 +92,16 @@ function documentXml(blocks) {
 }
 
 function docx(blocks, parts = {}) {
-  return makeZip([
-    { name: "[Content_Types].xml", content: "<Types/>" },
+  const entries = [
+    { name: "[Content_Types].xml", content: parts.contentTypes || "<Types/>" },
     { name: "word/document.xml", content: documentXml(blocks) },
     { name: "word/styles.xml", content: parts.styles || STYLES },
     { name: "docProps/core.xml", content: parts.core || CORE }
-  ]);
+  ];
+  for (const [name, content] of Object.entries(parts.extra || {})) {
+    entries.push({ name, content });
+  }
+  return makeZip(entries);
 }
 
 const TABLE = "<w:tbl><w:tr><w:tc>" + para("Cell A") + "</w:tc></w:tr></w:tbl>";
@@ -264,12 +268,12 @@ function runTests() {
     assert.strictEqual(result.stats.unchanged, 5);
   });
 
-  check("fingerprint guard forces reload when the viewer is out of sync", () => {
+  check("fingerprint guard holds when the viewer is out of sync", () => {
     const prev = docx(BASE);
     const fingerprint = diff.fingerprintDocx(prev);
     assert.strictEqual(diff.diffDocx(prev, prev, { expectedFingerprint: fingerprint }).action, "none");
     const stale = diff.diffDocx(prev, prev, { expectedFingerprint: "0".repeat(64) });
-    assert.strictEqual(stale.action, "reload");
+    assert.strictEqual(stale.action, "held");
     assert.deepStrictEqual(codes(stale), ["fingerprint-mismatch"]);
     const edited = BASE.slice();
     edited[3] = para("WordCraft shows the result instantly.");
@@ -283,17 +287,18 @@ function runTests() {
     const result = diff.diffDocx(docx(BASE), docx(next));
     assert.strictEqual(result.action, "patch");
     assert.deepStrictEqual(result.patches, [{
-      type: "replaceText", prevIndex: 3, nextIndex: 3, runIndex: 0, find: "live.", replace: "instantly."
+      type: "replaceText", prevIndex: 3, nextIndex: 3, runIndex: 0, find: "live.", replace: "instantly.", occurrence: 1
     }]);
     assert.deepStrictEqual(result.stats, { prevBlocks: 5, nextBlocks: 5, unchanged: 4, inserted: 0, deleted: 0, modified: 1 });
   });
 
-  check("ambiguous replacement widens context until it is unique", () => {
+  check("repeated replacement text widens to a stable anchor", () => {
     const prev = [para("the cat sat"), para("the cat ran")];
     const next = [para("the dog sat"), para("the cat ran")];
     const result = diff.diffDocx(docx(prev), docx(next));
     assert.strictEqual(result.action, "patch");
     assert.strictEqual(result.patches[0].find, "the cat sat");
+    assert.strictEqual(result.patches[0].occurrence, 1);
     assert.strictEqual(result.patches[0].replace, "the dog sat");
   });
 
@@ -304,14 +309,20 @@ function runTests() {
     assert.deepStrictEqual(insertResult.patches, [{
       type: "insertParagraph",
       nextIndex: 3,
-      after: "Citations are rebuilt by Pandoc on each save.",
       style: "BodyText",
-      runs: [{ text: "A brand new paragraph appears." }]
+      paraProps: {},
+      runs: [{ text: "A brand new paragraph appears." }],
+      after: "Citations are rebuilt by Pandoc on each save.",
+      occurrence: 1
     }]);
     const removed = [BASE[0], BASE[1], BASE[3]];
     const deleteResult = diff.diffDocx(docx(BASE), docx(removed));
     assert.strictEqual(deleteResult.action, "patch");
-    assert.deepStrictEqual(deleteResult.patches, [{ type: "deleteParagraph", prevIndex: 2, find: "Citations are rebuilt by Pandoc on each save." }]);
+    assert.deepStrictEqual(deleteResult.patches, [{
+      type: "deleteParagraph", prevIndex: 2,
+      find: "Citations are rebuilt by Pandoc on each save.",
+      fullFind: "Citations are rebuilt by Pandoc on each save.", occurrence: 1, isLastBlock: false
+    }]);
   });
 
   check("formatting change replaces the paragraph with formatted runs", () => {
@@ -335,59 +346,92 @@ function runTests() {
     assert.strictEqual(diff.diffDocx(docx(prev), docx(next)).action, "patch");
   });
 
-  check("tables, equations, images, comments, fields, notes, and revisions require reload", () => {
-    const cases = {
-      table: [TABLE, TABLE.replace("Cell A", "Cell B")],
-      math: ["<w:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></w:p>", "<w:p><m:oMath><m:r><m:t>y</m:t></m:r></m:oMath></w:p>"],
+  check("table cell edits and equation inserts patch in place; image, comment, field, and revision edits are held", () => {
+    const tableEdit = diff.diffDocx(docx(BASE.concat([TABLE])), docx(BASE.concat([TABLE.replace("Cell A", "Cell B")])));
+    assert.strictEqual(tableEdit.action, "patch");
+    assert.strictEqual(tableEdit.patches[0].type, "replaceParagraph");
+    assert.strictEqual(tableEdit.patches[0].inTable, true);
+    // An existing equation paragraph has no selectable text anchor, so
+    // editing it is held; inserting a new equation patches in place.
+    const mathEdit = diff.diffDocx(
+      docx(BASE.concat(["<w:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></w:p>"])),
+      docx(BASE.concat(["<w:p><m:oMath><m:r><m:t>y</m:t></m:r></m:oMath></w:p>"]))
+    );
+    assert.strictEqual(mathEdit.action, "held");
+    assert.ok(codes(mathEdit).includes("math"));
+    const mathInsert = diff.diffDocx(
+      docx(BASE),
+      docx(BASE.concat(["<w:p><m:oMathPara><m:oMath><m:r><m:t>x^2</m:t></m:r></m:oMath></m:oMathPara></w:p>"]))
+    );
+    assert.strictEqual(mathInsert.action, "patch");
+    assert.deepStrictEqual(mathInsert.patches[0].runs, [{ text: "", equation: { linear: "x^2", display: true } }]);
+    const heldCases = {
       image: ["<w:p><w:r><w:drawing><wp:inline/></w:drawing></w:r>" + run("Figure 1") + "</w:p>", "<w:p><w:r><w:drawing><wp:inline/></w:drawing></w:r>" + run("Figure 2") + "</w:p>"],
       comment: ["<w:p><w:commentRangeStart w:id=\"0\"/>" + run("noted text") + "<w:commentRangeEnd w:id=\"0\"/></w:p>", "<w:p><w:commentRangeStart w:id=\"0\"/>" + run("noted words") + "<w:commentRangeEnd w:id=\"0\"/></w:p>"],
       field: ["<w:p><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>" + run("1") + "</w:p>", "<w:p><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>" + run("2") + "</w:p>"],
-      note: ["<w:p>" + run("Claim") + "<w:r><w:footnoteReference w:id=\"1\"/></w:r></w:p>", "<w:p>" + run("Claims") + "<w:r><w:footnoteReference w:id=\"1\"/></w:r></w:p>"],
       revision: ["<w:p><w:ins w:id=\"1\">" + run("added") + "</w:ins></w:p>", "<w:p><w:ins w:id=\"1\">" + run("added more") + "</w:ins></w:p>"]
     };
-    for (const [feature, [before, after]] of Object.entries(cases)) {
+    for (const [feature, [before, after]] of Object.entries(heldCases)) {
       const result = diff.diffDocx(docx(BASE.concat([before])), docx(BASE.concat([after])));
-      assert.strictEqual(result.action, "reload", feature + " must reload");
+      assert.strictEqual(result.action, "held", feature + " must be held, never reloaded by default");
       assert.ok(codes(result).includes(feature), feature + " reason expected, got " + codes(result));
       assert.deepStrictEqual(result.patches, []);
     }
     const insertedTable = diff.diffDocx(docx(BASE), docx(BASE.concat([TABLE])));
-    assert.deepStrictEqual(codes(insertedTable), ["table"]);
+    assert.strictEqual(insertedTable.action, "patch");
+    assert.strictEqual(insertedTable.patches[0].type, "insertTable");
+    assert.deepStrictEqual(insertedTable.patches[0].rows[0].cells[0].runs, [{ text: "Cell A" }]);
   });
 
-  check("package parts, section, and paragraph properties require reload", () => {
+  check("style part and section changes are held; heading restyle patches in place", () => {
     const styled = diff.diffDocx(docx(BASE), docx(BASE, { styles: STYLES.replace("Normal", "Body") }));
+    assert.strictEqual(styled.action, "held");
     assert.deepStrictEqual(styled.reasons, [{ code: "part-changed", detail: "word/styles.xml" }]);
     const restyled = BASE.slice();
     restyled[0] = para("Introduction", "Heading2");
-    assert.deepStrictEqual(codes(diff.diffDocx(docx(BASE), docx(restyled))), ["paragraph-properties"]);
+    const restyleResult = diff.diffDocx(docx(BASE), docx(restyled));
+    assert.strictEqual(restyleResult.action, "patch");
+    assert.strictEqual(restyleResult.patches[0].type, "replaceParagraph");
+    assert.strictEqual(restyleResult.patches[0].style, "Heading2");
     const prevXml = documentXml(BASE);
     const nextXml = prevXml.replace("w:w=\"11906\"", "w:w=\"12240\"");
     const result = diff.diffModels(diff.createDocxModel(prevXml), diff.createDocxModel(nextXml));
+    assert.strictEqual(result.action, "held");
     assert.deepStrictEqual(codes(result), ["section"]);
   });
 
-  check("ambiguous anchors and unsafe inserts require reload", () => {
+  check("duplicate anchors use occurrence; inserts at the start and linked paragraphs patch in place", () => {
     const dup = [para("Repeated line."), para("Repeated line."), para("Tail.")];
-    assert.deepStrictEqual(codes(diff.diffDocx(docx(dup), docx([dup[0], dup[2]]))), ["ambiguous-anchor"]);
+    const dupResult = diff.diffDocx(docx(dup), docx([dup[0], dup[2]]));
+    assert.strictEqual(dupResult.action, "patch");
+    assert.strictEqual(dupResult.patches[0].type, "deleteParagraph");
+    assert.ok(dupResult.patches[0].occurrence >= 1);
     const atStart = diff.diffDocx(docx(BASE), docx([para("New opening line.")].concat(BASE)));
-    assert.deepStrictEqual(codes(atStart), ["ambiguous-anchor"]);
+    assert.strictEqual(atStart.action, "patch");
+    assert.strictEqual(atStart.patches[0].type, "insertParagraphBefore");
+    assert.strictEqual(atStart.patches[0].before, "Introduction");
     const linked = "<w:p><w:hyperlink w:anchor=\"ref-a\">" + run("(Lamport, 1994)") + "</w:hyperlink></w:p>";
-    assert.deepStrictEqual(codes(diff.diffDocx(docx(BASE), docx(BASE.concat([linked])))), ["formatted-paragraph"]);
+    const linkedResult = diff.diffDocx(docx(BASE), docx(BASE.concat([linked])));
+    assert.strictEqual(linkedResult.action, "patch");
+    assert.deepStrictEqual(linkedResult.patches[0].runs, [{ text: "(Lamport, 1994)", link: { anchor: "ref-a" } }]);
     const empty = diff.diffDocx(docx(BASE), docx(BASE.concat(["<w:p/>"])));
-    assert.deepStrictEqual(codes(empty), ["formatted-paragraph"]);
+    assert.strictEqual(empty.action, "patch");
+    // A patch sequence that would create a duplicate anchor for a later
+    // patch fails verification and is held instead of guessing.
     const clash = [para("Alpha one."), para("Beta two.")];
     const clashNext = [para("Alpha one. Beta two."), para("Beta three.")];
-    assert.strictEqual(diff.diffDocx(docx(clash), docx(clashNext)).action, "reload");
+    const clashResult = diff.diffDocx(docx(clash), docx(clashNext));
+    assert.strictEqual(clashResult.action, "held");
+    assert.deepStrictEqual(codes(clashResult), ["verification-mismatch"]);
   });
 
-  check("change limit and unreadable input fall back to reload", () => {
+  check("change limit and unreadable input are held", () => {
     const next = BASE.map((block) => block.replace("</w:t>", " updated</w:t>"));
     const limited = diff.diffDocx(docx(BASE), docx(next), { maxChanges: 1 });
     assert.deepStrictEqual(codes(limited), ["too-many-changes"]);
     assert.strictEqual(limited.stats.modified, 4);
     const broken = diff.diffDocx(docx(BASE), Buffer.from("not a zip at all, just some bytes padding"));
-    assert.strictEqual(broken.action, "reload");
+    assert.strictEqual(broken.action, "held");
     assert.strictEqual(broken.reasons[0].code, "unreadable-docx");
     assert.strictEqual(typeof broken.fingerprints.prev, "string");
   });
@@ -403,7 +447,8 @@ function runTests() {
       nextIndex: 3,
       runIndex: 0,
       find: "live.",
-      replace: "live. Updates stay fast."
+      replace: "live. Updates stay fast.",
+      occurrence: 1
     }]);
 
     const prevWord = [para("Automated testing catches regressions.")];
@@ -416,11 +461,12 @@ function runTests() {
       nextIndex: 0,
       runIndex: 0,
       find: "testing",
-      replace: "tested"
+      replace: "tested",
+      occurrence: 1
     }]);
   });
 
-  check("multi-paragraph comment ranges and hyperlink text edits require reload", () => {
+  check("multi-paragraph comment ranges are held; hyperlink text edits patch in place", () => {
     const spanningPrev = [
       "<w:p><w:commentRangeStart w:id=\"7\"/>" + run("Start of commented section.") + "</w:p>",
       para("Middle paragraph inside open comment range."),
@@ -432,17 +478,17 @@ function runTests() {
       spanningPrev[2]
     ];
     const spanResult = diff.diffDocx(docx(spanningPrev), docx(spanningNext));
-    assert.strictEqual(spanResult.action, "reload");
+    assert.strictEqual(spanResult.action, "held");
     assert.ok(codes(spanResult).includes("comment"));
 
     const linkPrev = ["<w:p><w:hyperlink w:anchor=\"ref-a\">" + run("Old Link Text") + "</w:hyperlink></w:p>"];
     const linkNext = ["<w:p><w:hyperlink w:anchor=\"ref-a\">" + run("New Link Text") + "</w:hyperlink></w:p>"];
     const linkResult = diff.diffDocx(docx(linkPrev), docx(linkNext));
-    assert.strictEqual(linkResult.action, "reload");
-    assert.ok(codes(linkResult).includes("formatted-paragraph"));
+    assert.strictEqual(linkResult.action, "patch");
+    assert.deepStrictEqual(linkResult.patches[0].runs, [{ text: "New Link Text", link: { anchor: "ref-a" } }]);
   });
 
-  check("sequential modify plus insert anchors cleanly while colliding sequence reloads", () => {
+  check("sequential modify plus insert anchors cleanly", () => {
     const next = [
       BASE[0],
       BASE[1],
@@ -458,31 +504,28 @@ function runTests() {
     assert.strictEqual(res.patches[1].after, "Citations are rebuilt by Pandoc on every single save.");
   });
 
-  check("planInsert reloads when anchor block has complex features or is not a plain paragraph (B-02)", () => {
+  check("inserts after complex anchors patch before the next paragraph instead of reloading (B-02)", () => {
     const complexAnchors = [
-      ["math", "<w:p>" + run("Equation: ") + "<m:oMath><m:r><m:t>E=mc^2</m:t></m:r></m:oMath></w:p>"],
-      ["note", "<w:p>" + run("Supported claim.") + "<w:r><w:footnoteReference w:id=\"1\"/></w:r></w:p>"],
-      ["image", "<w:p><w:r><w:drawing><wp:inline/></w:drawing></w:r>" + run("Figure 1 caption.") + "</w:p>"],
-      ["field", "<w:p>" + run("Page ") + "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>" + run("1") + "</w:p>"],
-      ["table", TABLE],
-      ["unsafe-anchor", "<w:p><w:hyperlink w:anchor=\"sec-1\">" + run("Linked anchor.") + "</w:hyperlink></w:p>"],
-      ["unsafe-anchor", "<w:p><w:bookmarkStart w:id=\"1\" w:name=\"bm\"/>" + run("Bookmarked heading.") + "<w:bookmarkEnd w:id=\"1\"/></w:p>"],
-      ["unsafe-anchor", "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr>" + run("List item anchor.") + "</w:p>"],
-      ["unsafe-anchor", "<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr>" + run("Centered anchor.") + "</w:p>"],
-      ["unsafe-anchor", "<w:p>" + run("Colored anchor.", "<w:color w:val=\"AA0000\"/>") + "</w:p>"],
-      ["unsafe-anchor", "<w:p><w:customWrapper>" + run("Hidden ") + "</w:customWrapper>" + run("Visible anchor.") + "</w:p>"]
+      "<w:p>" + run("Equation: ") + "<m:oMath><m:r><m:t>E=mc^2</m:t></m:r></m:oMath></w:p>",
+      "<w:p>" + run("Supported claim.") + "<w:r><w:footnoteReference w:id=\"1\"/></w:r></w:p>",
+      "<w:p><w:r><w:drawing><wp:inline/></w:drawing></w:r>" + run("Figure 1 caption.") + "</w:p>",
+      "<w:p>" + run("Page ") + "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>" + run("1") + "</w:p>",
+      TABLE,
+      "<w:p><w:hyperlink w:anchor=\"sec-1\">" + run("Linked anchor.") + "</w:hyperlink></w:p>",
+      "<w:p><w:bookmarkStart w:id=\"1\" w:name=\"bm\"/>" + run("Bookmarked heading.") + "<w:bookmarkEnd w:id=\"1\"/></w:p>",
+      "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr>" + run("List item anchor.") + "</w:p>",
+      "<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr>" + run("Centered anchor.") + "</w:p>"
     ];
-    for (const [expectedCode, anchorXml] of complexAnchors) {
+    for (const anchorXml of complexAnchors) {
       const prevBlocks = [BASE[0], anchorXml, BASE[3]];
       const nextBlocks = [BASE[0], anchorXml, para("Inserted right after complex anchor."), BASE[3]];
       const res = diff.diffDocx(docx(prevBlocks), docx(nextBlocks));
-      assert.strictEqual(res.action, "reload", "insert after " + expectedCode + " anchor must reload");
-      assert.ok(codes(res).includes(expectedCode), "expected " + expectedCode + ", got " + JSON.stringify(codes(res)));
-      assert.deepStrictEqual(res.patches, []);
+      assert.strictEqual(res.action, "patch", "insert after complex anchor must patch, got " + JSON.stringify(res.reasons));
+      assert.strictEqual(res.patches.length, 1);
     }
   });
 
-  check("planReplaceParagraph checks simpleProps and reloads instead of dropping direct paragraph properties (B-03)", () => {
+  check("direct paragraph properties are carried into the patch instead of being dropped (B-03)", () => {
     const pPr = "<w:pPr><w:pStyle w:val=\"BodyText\"/><w:jc w:val=\"center\"/><w:ind w:left=\"720\"/></w:pPr>";
     const prevCentered = [
       BASE[0],
@@ -493,26 +536,14 @@ function runTests() {
       "<w:p>" + pPr + run("Direct properties ") + run("must never", "<w:b/>") + run(" be dropped silently.") + "</w:p>"
     ];
     const res = diff.diffDocx(docx(prevCentered), docx(nextCenteredBold));
-    assert.strictEqual(res.action, "reload");
-    assert.deepStrictEqual(codes(res), ["paragraph-properties"]);
-    assert.deepStrictEqual(res.patches, []);
-
-    const prevMultiRun = [
-      BASE[0],
-      "<w:p>" + pPr + run("Keep ") + run("remove-me", "<w:b/>") + run(" tail.") + "</w:p>"
-    ];
-    const nextMultiRun = [
-      BASE[0],
-      "<w:p>" + pPr + run("Keep ") + run("", "<w:b/>") + run(" tail.") + "</w:p>"
-    ];
-    const resFallback = diff.diffDocx(docx(prevMultiRun), docx(nextMultiRun));
-    assert.strictEqual(resFallback.action, "reload");
-    assert.deepStrictEqual(codes(resFallback), ["paragraph-properties"]);
+    assert.strictEqual(res.action, "patch");
+    assert.strictEqual(res.patches[0].paraProps.align, "center");
+    assert.strictEqual(res.patches[0].paraProps.indentLeftPt, 36);
 
     const insertedDirect = BASE.concat(["<w:p>" + pPr + run("Inserted centered paragraph.") + "</w:p>"]);
     const resInsert = diff.diffDocx(docx(BASE), docx(insertedDirect));
-    assert.strictEqual(resInsert.action, "reload");
-    assert.deepStrictEqual(codes(resInsert), ["paragraph-properties"]);
+    assert.strictEqual(resInsert.action, "patch");
+    assert.strictEqual(resInsert.patches[0].paraProps.align, "center");
   });
 
   check("planRunTextPatch expands one token so replace is never empty, falling back to replaceParagraph on whole-run deletion (B-04)", () => {
@@ -555,7 +586,113 @@ function runTests() {
     const wholeParaPrev = [para("OnlyWord")];
     const wholeParaNext = [para("")];
     const wholeParaRes = diff.diffDocx(docx(wholeParaPrev), docx(wholeParaNext));
-    assert.strictEqual(wholeParaRes.action, "reload");
+    assert.strictEqual(wholeParaRes.action, "patch");
+  });
+
+
+  check("heading text and level changes patch the body heading, not the TOC copy", () => {
+    const toc = (label) => "<w:p><w:pPr><w:pStyle w:val=\"TOC2\"/></w:pPr>" +
+      "<w:hyperlink w:anchor=\"background\">" + run(label) + "</w:hyperlink>" +
+      "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>" +
+      "<w:r><w:instrText xml:space=\"preserve\"> PAGEREF background </w:instrText></w:r>" +
+      "<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>" + run("3") + "</w:p>";
+    const bookmark = "<w:p><w:bookmarkStart w:id=\"1\" w:name=\"background\"/><w:bookmarkEnd w:id=\"1\"/></w:p>";
+    const prev = [toc("1.1. Background"), bookmark, para("1.1. Background", "Heading2"), para("Body text stays.")];
+    const renamed = [toc("1.1. Context"), bookmark, para("1.1. Context", "Heading2"), para("Body text stays.")];
+    const renameResult = diff.diffDocx(docx(prev), docx(renamed));
+    assert.strictEqual(renameResult.action, "patch", JSON.stringify(renameResult.reasons));
+    assert.strictEqual(renameResult.needsFieldUpdate, true);
+    assert.strictEqual(renameResult.patches.length, 1);
+    assert.strictEqual(renameResult.patches[0].occurrence, 2);
+    const leveled = [toc("1.1. Background"), bookmark, para("1.1. Background", "Heading3"), para("Body text stays.")];
+    const levelResult = diff.diffDocx(docx(prev), docx(leveled));
+    assert.strictEqual(levelResult.action, "patch", JSON.stringify(levelResult.reasons));
+    assert.strictEqual(levelResult.patches[0].type, "replaceParagraph");
+    assert.strictEqual(levelResult.patches[0].style, "Heading3");
+    assert.strictEqual(levelResult.patches[0].occurrence, 2);
+  });
+
+  check("new citation and bibliography entry patch in place with italic runs intact", () => {
+    const entry = (author, title) => "<w:p><w:pPr><w:pStyle w:val=\"Bibliography\"/></w:pPr>" +
+      run(author + ". ") + run(title, "<w:i/>") + run(". Publisher.") + "</w:p>";
+    const prev = [
+      para("Clocks matter (Lamport, 1978).", "BodyText"),
+      para("REFERENCES", "Heading1"),
+      entry("Lamport", "Time, Clocks")
+    ];
+    const next = [
+      para("Clocks matter (Lamport, 1978; Knuth, 1984).", "BodyText"),
+      para("REFERENCES", "Heading1"),
+      entry("Knuth", "The TeXbook"),
+      entry("Lamport", "Time, Clocks")
+    ];
+    const result = diff.diffDocx(docx(prev), docx(next));
+    assert.strictEqual(result.action, "patch", JSON.stringify(result.reasons));
+    const inserted = result.patches.find((p) => p.type === "insertParagraph" && p.style === "Bibliography");
+    assert.ok(inserted, "bibliography insert patch expected");
+    assert.deepStrictEqual(inserted.runs, [
+      { text: "Knuth. " },
+      { text: "The TeXbook", italic: true },
+      { text: ". Publisher." }
+    ]);
+  });
+
+  check("first citation inserts REFERENCES heading and entry in the same window", () => {
+    const prev = [para("Clocks matter.", "BodyText")];
+    const sectionBreak = "<w:p><w:pPr><w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/></w:sectPr></w:pPr></w:p>";
+    const entry = "<w:p><w:pPr><w:pStyle w:val=\"Bibliography\"/></w:pPr>" +
+      run("Lamport. ") + run("Time, Clocks", "<w:i/>") + run(". ACM.") + "</w:p>";
+    const next = [
+      para("Clocks matter (Lamport, 1978).", "BodyText"),
+      sectionBreak,
+      para("REFERENCES", "Heading1"),
+      entry
+    ];
+    const result = diff.diffDocx(docx(prev), docx(next));
+    assert.strictEqual(result.action, "patch", JSON.stringify(result.reasons));
+    const heading = result.patches.find((p) => p.style === "Heading1");
+    assert.ok(heading, "REFERENCES heading insert expected");
+    assert.strictEqual(heading.paraProps.pageBreakBefore, true);
+    assert.ok(result.patches.some((p) => p.style === "Bibliography"));
+  });
+
+  check("bullet list insert patches with native list properties", () => {
+    const numbering = "<?xml version=\"1.0\"?><w:numbering " + NAMESPACES + ">" +
+      "<w:abstractNum w:abstractNumId=\"991\"><w:lvl w:ilvl=\"0\"><w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"\\u2022\"/></w:lvl></w:abstractNum>" +
+      "<w:num w:numId=\"1001\"><w:abstractNumId w:val=\"991\"/></w:num></w:numbering>";
+    const item = (text) => "<w:p><w:pPr><w:pStyle w:val=\"Compact\"/>" +
+      "<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1001\"/></w:numPr></w:pPr>" + run(text) + "</w:p>";
+    const result = diff.diffDocx(
+      docx(BASE),
+      docx(BASE.concat([item("First point."), item("Second point.")])),
+      {}
+    );
+    // Without numbering.xml the list kind is unprovable and must be held.
+    assert.strictEqual(result.action, "held");
+    const withNumbering = diff.diffDocx(
+      docx(BASE, { extra: { "word/numbering.xml": numbering } }),
+      docx(BASE.concat([item("First point."), item("Second point.")]), { extra: { "word/numbering.xml": numbering } })
+    );
+    assert.strictEqual(withNumbering.action, "patch", JSON.stringify(withNumbering.reasons));
+    assert.strictEqual(withNumbering.patches.length, 2);
+    assert.deepStrictEqual(withNumbering.patches[0].paraProps.list, { kind: "bullet", level: 0 });
+    assert.strictEqual(withNumbering.patches[1].chained, true);
+  });
+
+  check("footnote insert patches as a footnote segment", () => {
+    const footnotes = "<?xml version=\"1.0\"?><w:footnotes " + NAMESPACES + ">" +
+      "<w:footnote w:id=\"1\"><w:p><w:pPr><w:pStyle w:val=\"FootnoteText\"/></w:pPr>" +
+      "<w:r><w:footnoteRef/></w:r>" + run(" A footnote note.") + "</w:p></w:footnote></w:footnotes>";
+    const next = BASE.slice();
+    next[3] = "<w:p>" + run("WordCraft shows the result live.") +
+      "<w:r><w:footnoteReference w:id=\"1\"/></w:r></w:p>";
+    const result = diff.diffDocx(
+      docx(BASE),
+      docx(next, { extra: { "word/footnotes.xml": footnotes } })
+    );
+    assert.strictEqual(result.action, "patch", JSON.stringify(result.reasons));
+    const segments = result.patches[0].runs;
+    assert.ok(segments.some((seg) => seg.footnote && seg.footnote.text === "A footnote note."));
   });
 
   check("diff output is deterministic", () => {
@@ -563,7 +700,7 @@ function runTests() {
     const first = diff.diffDocx(docx(BASE), docx(next));
     const second = diff.diffDocx(docx(BASE), docx(next));
     assert.deepStrictEqual(first, second);
-    assert.strictEqual(first.action, "reload");
+    assert.strictEqual(first.action, "patch");
   });
 
   if (buildMod.findMissingTools("docx").length === 0) {

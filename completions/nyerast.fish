@@ -43,7 +43,8 @@ complete -c nyerast -n "__fish_seen_subcommand_from sync-hosts" -l all -d "Sync 
 complete -c nyerast -n "__fish_seen_subcommand_from sync-hosts" -l hosts -xa "$nyerast_hosts"
 complete -c nyerast -n "__fish_seen_subcommand_from setup" -l docker -d "Verify Docker environment"
 complete -c nyerast -n "__fish_seen_subcommand_from setup" -l nix -d "Verify Nix flake environment"
-complete -c nyerast -n "__fish_seen_subcommand_from live" -l reload-only -d "Always reload staging revisions"
+complete -c nyerast -n "__fish_seen_subcommand_from live" -l review -d "Propose saves as WordCraft tracked changes"
+complete -c nyerast -n "__fish_seen_subcommand_from live" -l reload-only -d "Always reload staging revisions (brief second window)"
 complete -c nyerast -n "__fish_seen_subcommand_from live" -l page-numbers -d "Resolve TOC page numbers on rebuilds"
 complete -c nyerast -n "__fish_seen_subcommand_from live" -l debounce -d "Watch debounce delay in ms" -r
 complete -c nyerast -n "__fish_seen_subcommand_from live" -l port -d "WordCraft loopback control port" -r

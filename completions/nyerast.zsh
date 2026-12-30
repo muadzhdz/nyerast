@@ -116,7 +116,8 @@ _nyerast() {
                     ;;
                 live)
                     _arguments \
-                        '--reload-only[Always reload staging revisions]' \
+                        '--review[Propose saves as WordCraft tracked changes]' \
+                        '--reload-only[Always reload staging revisions (brief second window)]' \
                         '--page-numbers[Resolve TOC page numbers on rebuilds]' \
                         '--debounce[Watch debounce delay in ms]:ms:' \
                         '--port[WordCraft loopback control port]:port:' \
