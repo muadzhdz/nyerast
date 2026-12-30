@@ -1,17 +1,18 @@
 # Live Preview in WordCraft (Experimental)
 
-`nyerast live` provides an experimental live DOCX preview loop backed by [WordCraft](https://getartcraft.com/apps/wordcraft). As you edit your Markdown chapters, BibTeX bibliography, or `metadata.yml`, Nyerast compiles fast DOCX-only staging revisions and keeps one staging document in sync inside a single WordCraft instance (leaving any pre-existing user documents open untouched in their own windows).
+`nyerast live` provides an experimental live DOCX preview loop backed by [WordCraft](https://getartcraft.com/apps/wordcraft). As you edit your Markdown chapters, BibTeX bibliography, or `metadata.yml`, Nyerast compiles fast DOCX-only staging revisions and patches one staging document in place inside a single WordCraft instance, leaving any pre-existing user documents open untouched in their own windows.
 
 ## Core Rules
 
 - **Markdown is the source of truth.** Keep all manuscript edits in `chapters/*.md`, `cover.md`, `metadata.yml`, and `references.bib`.
-- **WordCraft is preview only.** Do not edit the document inside WordCraft during a live session.
+- **WordCraft is preview only.** Do not edit the document inside WordCraft during a live session, except to accept or reject tracked changes in `--review` mode.
+- **One staging window.** Saves patch the open staging document in place. The default path never opens a second WordCraft window and never steals focus for a save.
 - **Staging output is not the deliverable.** Live preview compiles into temporary rotating staging files (`<stem>-rN.docx`) and skips slow page-number resolution by default.
 - **Run `nyerast build` for final deliverables.** Produce the publication-ready `Document.pdf` and `Document.docx` (or configured `output_name`) with `nyerast build` once authoring is complete.
 
 ## Requirements
 
-- **WordCraft `>= 0.19.0`** with both `wordcraft` (desktop app) and `wordcraft-cli` (MCP bridge) on `PATH`.
+- **WordCraft `>= 0.19.0`** with both `wordcraft` (desktop app) and `wordcraft-cli` (MCP bridge) on `PATH`. Review mode uses WordCraft's built-in track changes and Accept/Reject commands, verified on WordCraft 0.19.1.
 - Set `WORDCRAFT_BIN` and `WORDCRAFT_CLI_BIN` if the binaries are installed outside `PATH`.
 - WordCraft is completely optional. `nyerast doctor` reports `wordcraft` and `wordcraft-cli` as optional capabilities and never fails when they are absent. Regular builds (`nyerast build`, `nyerast pdf`, `nyerast docx`) do not require WordCraft.
 
@@ -19,13 +20,15 @@
 
 ```sh
 nyerast live [dir] [options]
+nyerast live --review [dir]
 ```
 
 ### Options
 
 | Option | Purpose |
 | :--- | :--- |
-| `--reload-only` | Escape hatch that always reloads new staging revisions instead of applying granular patches. |
+| `--review` | Propose each save as native WordCraft tracked changes. Accept or reject them in WordCraft's Review tab, then save again. |
+| `--reload-only` | Explicit opt-in that always reloads new staging revisions. Reloading briefly opens a second WordCraft window, so it is never the default. |
 | `--page-numbers` | Run `docx-pagenum.py` on live rebuilds. Skipped by default for fast turnaround (~0.8s vs ~3.4s). |
 | `--debounce <ms>` | File-watch debounce delay in milliseconds (default: `350`). |
 | `--port <port>` | Reuse an existing WordCraft control server on `127.0.0.1:<port>`, or launch one on that port. |
@@ -36,22 +39,35 @@ nyerast live [dir] [options]
 
 1. **Initial staging build**: Nyerast compiles a DOCX-only staging file (`skipPageNumbers: true` by default) inside a fresh temporary staging directory before touching WordCraft. If the initial build fails, no WordCraft instance or staging document is opened.
 2. **Watch and coalesce**: Nyerast watches the project root, `chapters/`, `gambar/`, `images/`, `presets/`, and `locales/` for Markdown, BibTeX, YAML, CSL, Lua, and image edits. Saves are debounced and single-flight coalesced so two builds never run concurrently; edits arriving during an active build coalesce into a single follow-up rebuild.
-3. **OOXML diff and formatted patching**: After each rebuild, `lib/docx-diff.js` fingerprints and compares the previous and new staging DOCX files. Small plain-paragraph edits (`replaceText`, `replaceParagraph`, `insertParagraph`, `deleteParagraph`) are mapped to WordCraft MCP tool calls with full run formatting (`bold`, `italic`, `underline`, `strike`, `smallCaps`, `caps`, `vertAlign`, character styles, and paragraph styles) so formatted runs such as italic titles in bibliography entries remain italic.
-4. **Automatic reload fallback**: Whenever a change involves unsupported run formatting, structural parts (styles, relationships, headers, footers), tables, math, images, fields, footnotes, comments, tracked changes, ambiguous anchors, or a failed tool call, Nyerast falls back to opening the freshly compiled staging revision rather than typing unformatted plain text.
+3. **OOXML diff and in-place patching**: After each rebuild, `lib/docx-diff.js` fingerprints and compares the previous and new staging DOCX files. Sentence edits, heading text and level changes, new citations, bibliography entries with italic runs intact, lists, tables, images with captions, footnotes, equations, links, and formatted paragraphs are mapped to WordCraft MCP calls that patch the open staging document in the same window. TOC entries are refreshed with WordCraft's field update instead of patching the TOC copy of a heading.
+4. **Held changes**: A change that cannot be patched with a guarantee is held instead of opening a second window. The terminal explains what was held and offers an explicit choice: hold it (default), or reload the preview now, which briefly opens a second window. Held classes include style-definition, header/footer, and section-geometry changes; table structure changes; image replacement; existing equation, footnote-text, field, comment, content-control, text-box, symbol, or embedded-object edits; unsupported paragraph properties; ambiguous anchors; and patch tool failures. Editing the Markdown source and saving again retries from the previous preview, so fixing or reverting the source can clear a hold without reloading.
 
-> **Window behavior**: Patch edits update the open staging document in place without opening or closing windows. Because WordCraft opens one window per document and offers no in-place reload, a reload save briefly opens the new staging revision in its own WordCraft window and verifies it is active before closing the previous staging window, so a brief extra window or focus change can be visible on reload saves.
+> **Window behavior**: Default saves update the open staging document in place without opening or closing windows. A second window appears only when you explicitly choose reload for a held change, pass `--reload-only`, choose save-copy/discard for direct WordCraft edits, or reopen the preview after closing the staging document yourself.
+
+## Review Mode
+
+`nyerast live --review` proposes each save as WordCraft's own tracked changes, like reviewing an agent's code change:
+
+1. Edit Markdown and save. The change appears in the same WordCraft window as tracked insertions, deletions, and formatting changes.
+2. In WordCraft, open the **Review** tab and use **Accept**, **Reject**, **Accept All**, or **Reject All**. You can also step through changes with Next/Previous.
+3. Save the Markdown file again (or touch it) so Nyerast can see the result. Accepting keeps the new preview; rejecting restores the previous preview exactly, including citations and bibliography entries. If you reject and the source is unchanged, Nyerast does not immediately re-propose the same change.
+4. Resolve pending changes before the next save. While tracked changes are still pending, Nyerast holds new saves instead of stacking proposals on top of them.
+
+Review mode is opt-in because tracked markup shows deleted text in the layout and every save needs a decision; the default mode is the clean final-layout preview. The startup log and `nyerast live --help` mention `--review` so it stays discoverable.
+
+WordCraft 0.19.1 does not track inserted tables, pictures, footnotes, equations, or links, so Reject would not remove them. In review mode those changes are held with an explicit choice: hold, apply without review, or reload. Nyerast does not build its own approval UI; accept/reject is entirely WordCraft's built-in feature.
 
 ## Safety Model
 
-- **Single WordCraft instance**: Nyerast checks explicit `--connect`/`--port`, `WORDCRAFT_CONTROL_PORT`, its loopback instance state file, running `wordcraft --control <port>` processes, and WordCraft control-key filenames (names only; key contents are never read) to reuse an already-running controllable instance. WordCraft desktop opens one window per document within that single instance, so your live session keeps one staging document while pre-existing user documents stay open untouched in their own windows. If a WordCraft instance is already running without a reachable control server, Nyerast refuses to launch a second instance and tells you how to close or connect to it.
-- **Tracked staging document ownership**: Nyerast tracks the document IDs and staging paths it opened via `list_documents`. During revision reloads, Nyerast opens the new revision, verifies it is active, and calls `file.closeDocument` with `force: true` exclusively for its own previous staging document. User documents are never modified or closed.
-- **Clean session exit**: On `Ctrl+C`, `SIGTERM`, startup failure, or fatal error, Nyerast closes its own clean or Nyerast-patched staging document so no leftover staging window is left behind. If Nyerast launched WordCraft and no user documents remain open, it stops WordCraft and removes the staging directory. If pre-existing user documents are open in that instance, WordCraft stays open with those user documents untouched in their own windows and only the staging document is closed.
+- **Single WordCraft instance**: Nyerast checks explicit `--connect`/`--port`, `WORDCRAFT_CONTROL_PORT`, its loopback instance state file, running `wordcraft --control <port>` processes, and WordCraft control-key filenames (names only; key contents are never read) to reuse an already-running controllable instance. If a WordCraft instance is already running without a reachable control server, Nyerast refuses to launch a second instance and tells you how to close or connect to it.
+- **Tracked staging document ownership**: Nyerast tracks the document IDs and staging paths it opened via `list_documents`. Only an explicit reload opens a new revision, verifies it is active, and closes Nyerast's own previous staging document with `force: true`. User documents are never modified or closed.
+- **Clean session exit**: On `Ctrl+C`, `SIGTERM`, startup failure, or fatal error, Nyerast closes its own clean or Nyerast-patched staging document so no leftover staging window is left behind. If Nyerast launched WordCraft and no user documents remain open, it stops WordCraft and removes the staging directory. If pre-existing user documents are open in that instance, WordCraft stays open with those user documents untouched and only the staging document is closed.
 - **Recovery and Backstage guard**: Nyerast never clicks Restore or Discard on WordCraft's Recover page. If the Recover or Backstage screen blocks the document window, `nyerast live` stops with an explicit message asking you to choose **Continue without restoring** (or handle your recovered files) yourself before re-running.
-- **Dirty-buffer protection**: Before patching, reloading, or closing an active staging document, Nyerast checks whether the preview was edited directly in WordCraft (via `dirty`, document text baseline, and undo depth). If direct edits are detected (including an accidental keystroke if a newly opened revision window takes focus), Nyerast warns you with the exact detection signals and never silently discards them. In an interactive terminal you can keep the edited buffer open and pause live sync (default), save a timestamped rescue copy (`nyerast-wordcraft-edits-*.docx`) before reloading from Markdown, or explicitly discard the preview edits.
+- **Dirty-buffer protection**: Before patching, reloading, or closing an active staging document, Nyerast checks whether the preview was edited directly in WordCraft (via `dirty`, document text baseline, and undo depth). Accepting or rejecting tracked changes in review mode is not treated as a direct edit. Genuine direct edits are never silently discarded: in an interactive terminal you can keep the edited buffer open and pause live sync (default), save a timestamped rescue copy (`nyerast-wordcraft-edits-*.docx`) before reloading from Markdown, or explicitly discard the preview edits.
 - **Failure resilience**: Invalid Markdown or Pandoc errors during a live session log a clear diagnostic, keep the previous staging preview active, and continue watching until you fix and save the file. If WordCraft closes mid-session, Nyerast detects the disconnect, stops watching, and cleans up with zero orphan processes.
 
 ## Platform Notes
 
 - Control communication is restricted strictly to loopback addresses (`127.0.0.1`, `localhost`, `[::1]`) and every subprocess is spawned directly with argument arrays (no shell interpolation).
 - Revision rotation (`<stem>-r1.docx`, `<stem>-r2.docx`, ...) with active-revision pinning keeps staging safe under Windows file locking.
-- Deterministic orchestration, watcher coalescing, patch formatting, instance reuse, ownership guards, dirty-buffer handling, and lifecycle cleanup are covered across Linux, macOS, and Windows CI. Live desktop GUI behavior has been exercised on Linux; macOS and Windows desktop GUI sessions should still be verified manually on target hardware.
+- Deterministic orchestration, watcher coalescing, patch formatting, review resolution, held changes, instance reuse, ownership guards, dirty-buffer handling, and lifecycle cleanup are covered across Linux, macOS, and Windows CI. Live desktop GUI behavior has been exercised on Linux; macOS and Windows desktop GUI sessions should still be verified manually on target hardware.
