@@ -10,6 +10,7 @@ const { runPreset } = require("../lib/preset");
 const { runClean } = require("../lib/clean");
 const { runView } = require("../lib/view");
 const { runWatch } = require("../lib/watch");
+const { runLiveCli } = require("../lib/live");
 
 const args = process.argv.slice(2);
 const command = args[0] || "help";
@@ -23,7 +24,7 @@ function exitWithProcess(proc, operation) {
 }
 
 const KNOWN_COMMANDS = [
-  "build", "pdf", "docx", "view", "watch", "clean", "doctor", "check", "audit", "forensics",
+  "build", "pdf", "docx", "view", "watch", "live", "clean", "doctor", "check", "audit", "forensics",
   "citations", "stats", "test", "init", "import", "ingest", "preset", "bundle", "mcp", "server",
   "sync-hosts", "setup", "uninstall", "help", "version"
 ];
@@ -75,6 +76,7 @@ function showHelp() {
     docx [dir]          Compile Microsoft Word (.docx) with dual page numbering
     view [dir]          Open Document.pdf (or configured output_name) in the PDF viewer
     watch [dir]         Watch project files and rebuild PDF on changes
+    live [dir]          Live DOCX preview in WordCraft (experimental; preview only)
     clean [dir]         Remove generated build artifacts and temp directories
 
   DIAGNOSTICS & ACADEMIC QUALITY:
@@ -122,6 +124,7 @@ function showHelp() {
     -o <file>, --append     Target file and append mode for import
     --docker                Build/setup inside the published Docker image (ghcr.io/muadzhdz/nyerast)
     --nix                   Write a flake.nix into this project (setup --nix)
+    --reload-only           Always reload staging revisions during nyerast live (experimental)
 
   EXAMPLES:
     nyerast init my-thesis --preset standard
@@ -248,6 +251,16 @@ switch (command) {
     }
     break;
   }
+  case "live": {
+    runLiveCli(args.slice(1)).then(
+      (code) => process.exit(Number.isInteger(code) ? code : 0),
+      (err) => {
+        console.error("Live preview error: " + (err && err.message ? err.message : String(err)));
+        process.exit(1);
+      }
+    );
+    break;
+  }
   case "clean": {
     const subArgs = args.slice(1);
     if (subArgs.includes("-h") || subArgs.includes("--help")) {
@@ -268,6 +281,7 @@ switch (command) {
     const engineTestPath = path.join(__dirname, "../tests/test_engine.js");
     const docxDiffTestPath = path.join(__dirname, "../tests/test_docx_diff.js");
     const wordcraftTestPath = path.join(__dirname, "../tests/test_wordcraft.js");
+    const liveTestPath = path.join(__dirname, "../tests/test_live.js");
     const mcpTestPath = path.join(__dirname, "../tests/test_mcp.js");
     if (!fs.existsSync(engineTestPath) || !fs.existsSync(mcpTestPath)) {
       console.log("Full developer test suite is only included in source checkouts.");
@@ -282,6 +296,7 @@ switch (command) {
       { path: engineTestPath, label: "Engine tests" },
       { path: docxDiffTestPath, label: "OOXML diff tests", optional: true },
       { path: wordcraftTestPath, label: "WordCraft client tests", optional: true },
+      { path: liveTestPath, label: "Live preview tests", optional: true },
       { path: mcpTestPath, label: "MCP tests" }
     ];
     for (const suite of suites) {

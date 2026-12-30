@@ -1,4 +1,4 @@
-set -l nyerast_cmds build pdf docx view watch clean doctor check audit citations stats init import preset bundle mcp sync-hosts setup uninstall test version help
+set -l nyerast_cmds build pdf docx view watch live clean doctor check audit citations stats init import preset bundle mcp sync-hosts setup uninstall test version help
 set -l nyerast_presets standard academic-standard thesis ieee-paper apa7-paper skripsi-4433 ui-skripsi itb-ta ugm-skripsi its-skripsi unpad-skripsi ub-skripsi undip-skripsi unair-skripsi ipb-ppki telkom-ta jurnal-uajy jurnal-standar
 set -l nyerast_preset_subcmds list show apply diff validate scan
 set -l nyerast_hosts antigravity claude codex opencode kiro grok
@@ -43,4 +43,14 @@ complete -c nyerast -n "__fish_seen_subcommand_from sync-hosts" -l all -d "Sync 
 complete -c nyerast -n "__fish_seen_subcommand_from sync-hosts" -l hosts -xa "$nyerast_hosts"
 complete -c nyerast -n "__fish_seen_subcommand_from setup" -l docker -d "Verify Docker environment"
 complete -c nyerast -n "__fish_seen_subcommand_from setup" -l nix -d "Verify Nix flake environment"
+complete -c nyerast -n "__fish_seen_subcommand_from live" -l reload-only -d "Always reload staging revisions"
+complete -c nyerast -n "__fish_seen_subcommand_from live" -l page-numbers -d "Resolve TOC page numbers on rebuilds"
+complete -c nyerast -n "__fish_seen_subcommand_from live" -l debounce -d "Watch debounce delay in ms" -r
+complete -c nyerast -n "__fish_seen_subcommand_from live" -l port -d "WordCraft loopback control port" -r
+complete -c nyerast -n "__fish_seen_subcommand_from live" -l connect -d "Attach to running WordCraft host:port" -r
+complete -c nyerast -n "__fish_seen_subcommand_from live" -F
+complete -c nyerast -n "__fish_seen_subcommand_from build docx" -l docx-only -d "Compile DOCX only"
+complete -c nyerast -n "__fish_seen_subcommand_from build docx" -s o -l output -d "Custom DOCX output path" -r -F
+complete -c nyerast -n "__fish_seen_subcommand_from build docx" -l skip-page-numbers -d "Skip TOC page number resolution"
+complete -c nyerast -n "__fish_seen_subcommand_from build pdf docx" -l docker -d "Build inside Docker container"
 complete -c nyerast -n "__fish_seen_subcommand_from build pdf docx view watch clean bundle" -F

@@ -2,7 +2,7 @@ _nyerast_completions() {
     local cur prev words cword
     _init_completion || return
 
-    local commands="mcp build pdf docx init import preset stats audit citations doctor bundle setup sync-hosts uninstall check test view watch clean version help"
+    local commands="mcp build pdf docx init import preset stats audit citations doctor bundle setup sync-hosts uninstall check test view watch live clean version help"
     local presets="standard academic-standard thesis ieee-paper apa7-paper skripsi-4433 ui-skripsi itb-ta ugm-skripsi its-skripsi unpad-skripsi ub-skripsi undip-skripsi unair-skripsi ipb-ppki telkom-ta jurnal-uajy jurnal-standar"
     local preset_subcmds="list scan show diff validate apply"
 
@@ -94,9 +94,25 @@ _nyerast_completions() {
             fi
             return 0
             ;;
-        build|pdf|docx|view|watch|clean|bundle)
+        live)
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=( $(compgen -W "-h --help" -- "$cur") )
+                COMPREPLY=( $(compgen -W "--reload-only --page-numbers --debounce --port --connect -h --help" -- "$cur") )
+            else
+                COMPREPLY=( $(compgen -d -- "$cur") )
+            fi
+            return 0
+            ;;
+        build|docx)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=( $(compgen -W "--docx-only -o --output --skip-page-numbers --docker -h --help" -- "$cur") )
+            else
+                COMPREPLY=( $(compgen -d -- "$cur") )
+            fi
+            return 0
+            ;;
+        pdf|view|watch|clean|bundle)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=( $(compgen -W "--docker -h --help" -- "$cur") )
             else
                 COMPREPLY=( $(compgen -d -- "$cur") )
             fi

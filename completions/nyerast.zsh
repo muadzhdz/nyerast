@@ -8,6 +8,7 @@ _nyerast() {
         'docx:Compile Microsoft Word DOCX'
         'view:Open Document.pdf in system viewer'
         'watch:Watch project files and rebuild PDF'
+        'live:Live DOCX preview in WordCraft (experimental)'
         'clean:Remove generated build artifacts'
         'doctor:Audit dependencies, images, syntax, and citations'
         'check:Alias for doctor'
@@ -113,7 +114,24 @@ _nyerast() {
                 setup)
                     _arguments '--docker[Show Docker instructions]' '--nix[Show Nix instructions]'
                     ;;
-                build|pdf|docx|view|watch|clean|bundle)
+                live)
+                    _arguments \
+                        '--reload-only[Always reload staging revisions]' \
+                        '--page-numbers[Resolve TOC page numbers on rebuilds]' \
+                        '--debounce[Watch debounce delay in ms]:ms:' \
+                        '--port[WordCraft loopback control port]:port:' \
+                        '--connect[Attach to running WordCraft host:port]:endpoint:' \
+                        '*:directory:_files -/'
+                    ;;
+                build|docx)
+                    _arguments \
+                        '--docx-only[Compile DOCX only]' \
+                        '(-o --output)'{-o,--output}'[Custom DOCX output path]:file:_files' \
+                        '--skip-page-numbers[Skip TOC page number resolution]' \
+                        '--docker[Build inside Docker container]' \
+                        '*:directory:_files -/'
+                    ;;
+                pdf|view|watch|clean|bundle)
                     _files -/
                     ;;
             esac
