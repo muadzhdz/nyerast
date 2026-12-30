@@ -160,6 +160,13 @@ function createFakeWordcraftEnvironment(config = {}) {
   let sessionAuthor = config.sessionAuthor || "Ada";
   let failSetAuthor = Boolean(config.failSetAuthor);
   let disconnectOnSetAuthorRestore = false;
+  let failReviewResolveTimes = config.failReviewResolveTimes || 0;
+  let noopReviewResolveTimes = config.noopReviewResolveTimes || 0;
+  let disconnectOnReviewResolve = Boolean(config.disconnectOnReviewResolve);
+  let timeoutOnReviewResolve = Boolean(config.timeoutOnReviewResolve);
+  let failUndoHistory = Boolean(config.failUndoHistory);
+  let failFileInspect = Boolean(config.failFileInspect);
+  let rejectKeepsTextTimes = config.rejectKeepsTextTimes || 0;
 
   const okResult = (json) => ({
     isError: false,
@@ -447,6 +454,7 @@ function createFakeWordcraftEnvironment(config = {}) {
         return okResult(recoveryState);
       }
       if (cmd === "edit.undoHistory") {
+        if (failUndoHistory) return errResult("undo history unavailable (simulated)");
         const target = findDoc(args.doc);
         if (!target) return errResult("no document");
         return okResult({ depth: target.undoDepth, redo: null, undo: target.undoLabels.slice() });
@@ -519,9 +527,38 @@ function createFakeWordcraftEnvironment(config = {}) {
         return okResult({ tracking: target.tracking });
       }
       if (cmd === "file.inspect") {
+        if (failFileInspect) return errResult("file inspect unavailable (simulated)");
         const target = findDoc(args.doc);
         if (!target) return errResult("no document");
         return okResult({ found: { revisions: target.revisions } });
+      }
+      if (cmd === "review.acceptAll" || cmd === "review.rejectAll") {
+        if (timeoutOnReviewResolve) {
+          timeoutOnReviewResolve = false;
+          const err = new Error("WordCraft control request `" + cmd + "` timed out after 30000ms.");
+          err.code = "ETIMEDOUT";
+          throw err;
+        }
+        if (disconnectOnReviewResolve) {
+          closed = true;
+          const err = new Error("WordCraft control connection closed unexpectedly");
+          err.code = "WORDCRAFT_PROCESS_EXITED";
+          throw err;
+        }
+        if (failReviewResolveTimes > 0) {
+          failReviewResolveTimes -= 1;
+          return errResult("review resolve refused (simulated)");
+        }
+        if (noopReviewResolveTimes > 0) {
+          // Reports success and adds the undo entry, but the revisions
+          // stay: resolution verification must catch this.
+          noopReviewResolveTimes -= 1;
+          const target = findDoc(args.doc);
+          if (target) {
+            pushUndo(target, cmd === "review.acceptAll" ? "Accept All Changes" : "Reject All Changes");
+          }
+          return okResult({ ok: true });
+        }
       }
       if (cmd === "review.acceptAll") {
         const target = findDoc(args.doc);
@@ -536,7 +573,11 @@ function createFakeWordcraftEnvironment(config = {}) {
       if (cmd === "review.rejectAll") {
         const target = findDoc(args.doc);
         if (!target) return errResult("no document");
-        if (target.reviewSnapshot !== null) target.text = target.reviewSnapshot;
+        if (rejectKeepsTextTimes > 0) {
+          // Clears revisions and records the undo entry, but the text
+          // is not reverted: verification must catch the mismatch.
+          rejectKeepsTextTimes -= 1;
+        } else if (target.reviewSnapshot !== null) target.text = target.reviewSnapshot;
         if (target.reviewStyleSnapshot) target.styles = target.reviewStyleSnapshot;
         target.revisions = 0;
         target.reviewSnapshot = null;
@@ -644,7 +685,27 @@ function createFakeWordcraftEnvironment(config = {}) {
     setFailListDocuments: (val) => { failListDocuments = Boolean(val); },
     getSessionAuthor: () => sessionAuthor,
     setFailSetAuthor: (val) => { failSetAuthor = Boolean(val); },
-    setDisconnectOnSetAuthorRestore: (val) => { disconnectOnSetAuthorRestore = Boolean(val); }
+    setDisconnectOnSetAuthorRestore: (val) => { disconnectOnSetAuthorRestore = Boolean(val); },
+    setFailReviewResolveTimes: (n) => { failReviewResolveTimes = n; },
+    setNoopReviewResolveTimes: (n) => { noopReviewResolveTimes = n; },
+    setDisconnectOnReviewResolve: (val) => { disconnectOnReviewResolve = Boolean(val); },
+    setTimeoutOnReviewResolve: (val) => { timeoutOnReviewResolve = Boolean(val); },
+    setFailUndoHistory: (val) => { failUndoHistory = Boolean(val); },
+    setFailFileInspect: (val) => { failFileInspect = Boolean(val); },
+    setRejectKeepsTextTimes: (n) => { rejectKeepsTextTimes = n; },
+    simulatePartialReview: (docId, label) => {
+      const target = docs.find((d) => d.id === docId);
+      assert.ok(target, "missing doc for partial review: " + docId);
+      target.revisions = Math.max(0, target.revisions - 1);
+      pushUndo(target, label || "Reject");
+    },
+    simulateUndo: (docId) => {
+      const target = docs.find((d) => d.id === docId);
+      assert.ok(target, "missing doc for undo: " + docId);
+      target.undoDepth = Math.max(0, target.undoDepth - 1);
+      target.undoLabels.shift();
+      target.revisions = Math.max(0, target.revisions - 1);
+    }
   };
 }
 
@@ -2460,6 +2521,297 @@ async function runTests() {
       assert.strictEqual(appliedTable.action, "patch", "explicit apply-without-review patches in place");
       assert.strictEqual(session.getActiveDocId(), docId);
       await session.close();
+    });
+
+    await check("review accept/reject resolve through the session handle on the same connection", async () => {
+      const projDir = makeProjectFixture(tmpDir, "proj-review-handle");
+      const env = createFakeWordcraftEnvironment();
+      let blocks = [paraXml("Introduction", "Heading1"), paraXml("Original sentence here.")];
+      const events = [];
+      const session = await live.startLiveSession({
+        targetArg: projDir,
+        stagingRootDir: path.join(tmpDir, "staging-review-handle"),
+        review: true,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "review-handle-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes(blocks)); },
+        startWordcraftSessionFn: env.startWordcraftSessionFn,
+        onHeldChange: async () => "hold",
+        onEvent: (e) => events.push(e.type),
+        log: () => {},
+        warn: () => {}
+      });
+      const docId = session.getActiveDocId();
+      const doc = () => env.docs.find((d) => d.id === docId);
+      const resolveCalls = () => env.calls.filter((c) =>
+        c.tool === "execute" && (c.args.command === "review.acceptAll" || c.args.command === "review.rejectAll"));
+
+      // Nothing pending: refuse without touching WordCraft.
+      await assert.rejects(session.acceptReview(), (err) => err.code === "LIVE_NO_PENDING_REVIEW");
+      await assert.rejects(session.rejectReview(), (err) => err.code === "LIVE_NO_PENDING_REVIEW");
+      assert.strictEqual(resolveCalls().length, 0);
+
+      blocks = [paraXml("Introduction", "Heading1"), paraXml("Revised sentence here.")];
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "review");
+      env.calls.length = 0;
+      const accepted = await session.acceptReview();
+      assert.strictEqual(accepted.action, "review-accepted");
+      assert.strictEqual(session.hasPendingReview(), false, "accept clears the proposal immediately");
+      assert.strictEqual(doc().tracking, false, "accept stops tracking");
+      assert.strictEqual(doc().revisions, 0);
+      assert.match(doc().text, /Revised sentence here\./);
+      assert.strictEqual(resolveCalls().length, 1);
+      assert.strictEqual(resolveCalls()[0].args.params.stopTracking, undefined,
+        "tracking stops only after the outcome verifies, never assumed from stopTracking");
+      assert.strictEqual(env.calls.some((c) => c.tool === "open_document"), false,
+        "resolving must not open a second window");
+      assert.ok(events.includes("review-accepted"));
+      // No extra save needed to reconcile: the same source is in sync.
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "none");
+
+      // Reject through the handle restores the previous preview exactly.
+      blocks = [paraXml("Introduction", "Heading1"), paraXml("Another sentence entirely.")];
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "review");
+      const rejected = await session.rejectReview();
+      assert.strictEqual(rejected.action, "review-rejected");
+      assert.strictEqual(session.hasPendingReview(), false);
+      assert.strictEqual(doc().tracking, false, "reject stops tracking");
+      assert.match(doc().text, /Revised sentence here\./);
+      // The source still contains the change, so the next save proposes
+      // it again; resolving that proposal must work the same way.
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "review");
+      assert.strictEqual((await session.acceptReview()).action, "review-accepted");
+      assert.match(doc().text, /Another sentence entirely\./);
+
+      // Concurrent resolutions serialize: exactly one accept runs.
+      blocks = [paraXml("Introduction", "Heading1"), paraXml("Concurrent sentence.")];
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "review");
+      env.calls.length = 0;
+      const first = session.acceptReview();
+      const second = session.acceptReview();
+      const syncDuring = session.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual((await first).action, "review-accepted");
+      await assert.rejects(second, (err) => err.code === "LIVE_NO_PENDING_REVIEW");
+      assert.strictEqual((await syncDuring).action, "none",
+        "a save queued behind the accept reconciles instead of holding");
+      assert.strictEqual(resolveCalls().length, 1, "double accept must run Accept All once");
+
+      // Direct edits during the review are never accepted along with
+      // the proposal.
+      blocks = [paraXml("Introduction", "Heading1"), paraXml("Guarded sentence.")];
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "review");
+      env.simulateUserEdit(docId, doc().text + " User typed this.");
+      env.calls.length = 0;
+      await assert.rejects(session.acceptReview(), (err) => err.code === "LIVE_REVIEW_DIRECT_EDIT");
+      await assert.rejects(session.rejectReview(), (err) => err.code === "LIVE_REVIEW_DIRECT_EDIT");
+      assert.strictEqual(resolveCalls().length, 0, "refused resolution must not call Accept/Reject All");
+      assert.strictEqual(session.hasPendingReview(), true, "proposal stays pending for the Review tab");
+      await session.close({ forceCloseAll: true });
+    });
+
+    await check("review resolution faults keep the proposal pending and retryable", async () => {
+      const projDir = makeProjectFixture(tmpDir, "proj-review-faults");
+      const env = createFakeWordcraftEnvironment();
+      let blocks = [paraXml("Introduction", "Heading1"), paraXml("Original sentence here.")];
+      const session = await live.startLiveSession({
+        targetArg: projDir,
+        stagingRootDir: path.join(tmpDir, "staging-review-faults"),
+        review: true,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "review-faults-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes(blocks)); },
+        startWordcraftSessionFn: env.startWordcraftSessionFn,
+        onHeldChange: async () => "hold",
+        log: () => {},
+        warn: () => {}
+      });
+      const docId = session.getActiveDocId();
+      const doc = () => env.docs.find((d) => d.id === docId);
+
+      // Command refusal: proposal and tracking survive, retry succeeds.
+      blocks = [paraXml("Introduction", "Heading1"), paraXml("Refused once sentence.")];
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "review");
+      env.setFailReviewResolveTimes(1);
+      await assert.rejects(session.acceptReview(), (err) => err.code === "LIVE_REVIEW_RESOLVE_FAILED");
+      assert.strictEqual(session.hasPendingReview(), true);
+      assert.strictEqual(doc().tracking, true, "failed accept must not stop tracking");
+      assert.ok(doc().revisions > 0);
+      assert.strictEqual((await session.acceptReview()).action, "review-accepted");
+      assert.strictEqual(session.hasPendingReview(), false);
+
+      // Success report with revisions left behind: verification refuses
+      // to clear the proposal, and a retry resolves it for real.
+      blocks = [paraXml("Introduction", "Heading1"), paraXml("Unverified sentence.")];
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "review");
+      env.setNoopReviewResolveTimes(1);
+      await assert.rejects(session.rejectReview(), (err) => err.code === "LIVE_REVIEW_VERIFY_FAILED");
+      assert.strictEqual(session.hasPendingReview(), true, "unverified resolution stays pending");
+      assert.strictEqual((await session.rejectReview()).action, "review-rejected");
+      assert.match(doc().text, /Refused once sentence\./);
+      assert.strictEqual(session.hasPendingReview(), false);
+
+      // Formatting-only proposals resolve through the handle too, where
+      // the undo label is the only signal.
+      blocks = [paraXml("Introduction", "Heading2"), paraXml("Refused once sentence.")];
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "review");
+      doc().revisions = 0;
+      assert.strictEqual((await session.rejectReview()).action, "review-rejected",
+        "formatting-only Reject through the handle must not read as accept");
+      assert.strictEqual(session.hasPendingReview(), false);
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "review");
+      doc().revisions = 0;
+      assert.strictEqual((await session.acceptReview()).action, "review-accepted");
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "none");
+
+      // Disconnect mid-resolution ends the session instead of hanging
+      // or stranding it.
+      blocks = [paraXml("Introduction", "Heading2"), paraXml("Disconnect sentence.")];
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "review");
+      env.setDisconnectOnReviewResolve(true);
+      await assert.rejects(session.acceptReview());
+      const ended = await session.ended;
+      assert.strictEqual(session.isClosed(), true);
+      assert.ok(ended);
+    });
+
+    await check("review resolution refuses partial, unverifiable, and already-resolved proposals", async () => {
+      const startSession = async (name, env, getBlocks) => live.startLiveSession({
+        targetArg: makeProjectFixture(tmpDir, "proj-" + name),
+        stagingRootDir: path.join(tmpDir, "staging-" + name),
+        review: true,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, name + "-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes(getBlocks())); },
+        startWordcraftSessionFn: env.startWordcraftSessionFn,
+        onHeldChange: async () => "hold",
+        log: () => {},
+        warn: () => {}
+      });
+      const resolveCalls = (env) => env.calls.filter((c) =>
+        c.tool === "execute" && (c.args.command === "review.acceptAll" || c.args.command === "review.rejectAll"));
+
+      const env = createFakeWordcraftEnvironment();
+      let blocks = [paraXml("Introduction", "Heading1"), paraXml("Original sentence here.")];
+      const session = await startSession("review-guards", env, () => blocks);
+      const docId = session.getActiveDocId();
+      const doc = () => env.docs.find((d) => d.id === docId);
+
+      // Already resolved in the GUI: refuse, never resolve twice.
+      blocks = [paraXml("Introduction", "Heading1"), paraXml("Revised sentence here.")];
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "review");
+      await env.client.execute("review.acceptAll", {}, { doc: docId });
+      env.calls.length = 0;
+      await assert.rejects(session.acceptReview(), (err) => err.code === "LIVE_REVIEW_ALREADY_RESOLVED");
+      assert.strictEqual(resolveCalls(env).length, 0);
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "none");
+      assert.strictEqual(session.hasPendingReview(), false);
+
+      // Partly resolved in the GUI: refuse to finish it into a mixed
+      // outcome; finishing in the GUI reconciles on the next save.
+      blocks = [paraXml("Introduction", "Heading1"), paraXml("Another sentence entirely.")];
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "review");
+      env.simulatePartialReview(docId, "Reject");
+      doc().revisions = 1;
+      env.calls.length = 0;
+      await assert.rejects(session.acceptReview(), (err) => err.code === "LIVE_REVIEW_PARTIAL");
+      assert.strictEqual(resolveCalls(env).length, 0, "partial refusal must not mutate");
+      assert.strictEqual(session.hasPendingReview(), true);
+      await env.client.execute("review.rejectAll", {}, { doc: docId });
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).reason, "review-rejected");
+      assert.match(doc().text, /Revised sentence here\./);
+
+      // Undo history unavailable: refuse blind resolution, then retry.
+      blocks = [paraXml("Introduction", "Heading1"), paraXml("Guarded sentence.")];
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "review");
+      env.setFailUndoHistory(true);
+      env.calls.length = 0;
+      await assert.rejects(session.acceptReview(), (err) => err.code === "LIVE_REVIEW_UNVERIFIABLE");
+      assert.strictEqual(resolveCalls(env).length, 0);
+      env.setFailUndoHistory(false);
+      assert.strictEqual((await session.acceptReview()).action, "review-accepted");
+
+      // Request timeout is not a disconnect: session and proposal
+      // survive, owned WordCraft is not force-stopped, retry works.
+      blocks = [paraXml("Introduction", "Heading1"), paraXml("Timeout sentence.")];
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "review");
+      env.setTimeoutOnReviewResolve(true);
+      await assert.rejects(session.acceptReview(), (err) => err.code === "ETIMEDOUT");
+      assert.strictEqual(session.isClosed(), false, "timeout must not end the session");
+      assert.strictEqual(env.isAppStopped(), false, "timeout must not stop WordCraft");
+      assert.strictEqual(session.hasPendingReview(), true);
+      assert.strictEqual((await session.acceptReview()).action, "review-accepted");
+
+      // Revision count unavailable after Accept All: verification
+      // fails closed, and the next save reconciles the real outcome.
+      blocks = [paraXml("Introduction", "Heading1"), paraXml("Inspect sentence.")];
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "review");
+      env.setFailFileInspect(true);
+      await assert.rejects(session.acceptReview(), (err) => err.code === "LIVE_REVIEW_VERIFY_FAILED");
+      assert.strictEqual(session.hasPendingReview(), true);
+      env.setFailFileInspect(false);
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "none");
+      assert.strictEqual(session.hasPendingReview(), false);
+      assert.strictEqual(doc().tracking, false);
+
+      // No-op reject (undo entry only) must not poison a later accept.
+      blocks = [paraXml("Introduction", "Heading1"), paraXml("Noop sentence.")];
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "review");
+      env.setNoopReviewResolveTimes(1);
+      await assert.rejects(session.rejectReview(), (err) => err.code === "LIVE_REVIEW_VERIFY_FAILED");
+      assert.strictEqual(session.hasPendingReview(), true);
+      assert.strictEqual((await session.acceptReview()).action, "review-accepted",
+        "opposite-verb retry after a no-op must not read as partial");
+      assert.match(doc().text, /Noop sentence\./);
+      await session.close();
+      assert.strictEqual(env.isAppStopped(), true, "clean close stops the owned instance");
+
+      // Staging document closed by the user: refuse, then reload.
+      const envB = createFakeWordcraftEnvironment();
+      let blocksB = [paraXml("Introduction", "Heading1"), paraXml("Original sentence here.")];
+      const sessionB = await startSession("review-missing", envB, () => blocksB);
+      blocksB = [paraXml("Introduction", "Heading1"), paraXml("Missing sentence.")];
+      assert.strictEqual((await sessionB.syncOnce(["chapters/ch1.md"])).action, "review");
+      envB.simulateUserClosesDoc(sessionB.getActiveDocId());
+      await assert.rejects(sessionB.acceptReview(), (err) => err.code === "LIVE_REVIEW_DOC_MISSING");
+      assert.strictEqual(sessionB.hasPendingReview(), true);
+      assert.strictEqual((await sessionB.syncOnce(["chapters/ch1.md"])).action, "reload");
+      assert.strictEqual(sessionB.hasPendingReview(), false);
+
+      // Reject All that clears revisions without reverting text fails
+      // verification instead of rewinding lastModel over the preview.
+      blocksB = [paraXml("Introduction", "Heading1"), paraXml("Kept sentence.")];
+      assert.strictEqual((await sessionB.syncOnce(["chapters/ch1.md"])).action, "review");
+      envB.setRejectKeepsTextTimes(1);
+      await assert.rejects(sessionB.rejectReview(), (err) => err.code === "LIVE_REVIEW_VERIFY_FAILED");
+      assert.strictEqual(sessionB.hasPendingReview(), true);
+      assert.strictEqual((await sessionB.syncOnce(["chapters/ch1.md"])).action, "held",
+        "un-reverted reject desyncs and is held, never patched over");
+      await sessionB.close({ forceCloseAll: true });
+
+      // Undoing proposal steps in WordCraft blocks handle resolution.
+      const envC = createFakeWordcraftEnvironment();
+      let blocksC = [paraXml("Introduction", "Heading1"), paraXml("Original sentence here.")];
+      const sessionC = await startSession("review-undo", envC, () => blocksC);
+      blocksC = [paraXml("Introduction", "Heading1"), paraXml("Undone sentence.")];
+      assert.strictEqual((await sessionC.syncOnce(["chapters/ch1.md"])).action, "review");
+      envC.simulateUndo(sessionC.getActiveDocId());
+      envC.calls.length = 0;
+      await assert.rejects(sessionC.acceptReview());
+      assert.strictEqual(resolveCalls(envC).length, 0, "undone proposal must not be accepted blind");
+      assert.strictEqual(sessionC.hasPendingReview(), true);
+      await sessionC.close({ forceCloseAll: true });
     });
 
     await check("held change asks for an explicit choice and only reloads on explicit approval", async () => {

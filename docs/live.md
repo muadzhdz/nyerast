@@ -80,7 +80,9 @@ The terminal shows a one-line session status (agent, patch count, duration, held
 
 Review mode is opt-in because tracked markup shows deleted text in the layout and every save needs a decision; the default mode is the clean final-layout preview. The startup log and `nyerast live --help` mention `--review` so it stays discoverable.
 
-WordCraft 0.22 does not track inserted tables, pictures, footnotes, equations, or links, so Reject would not remove them. In review mode those changes are held with an explicit choice: hold, apply without review, or reload. Nyerast does not build its own approval UI; accept/reject is entirely WordCraft's built-in feature.
+When Nyerast is embedded and an agent drives the session, the session handle resolves the pending proposal without a GUI click: `await session.acceptReview()` and `await session.rejectReview()` run WordCraft's native Accept All / Reject All over the session's own control connection, stop tracking, verify the result, and reconcile the preview immediately, with no extra save needed. Never resolve a proposal from a second control connection: the control server serves the one live session, and a competing connection can strand the proposal. Resolution refuses when nothing is pending, when the proposal was already resolved in WordCraft, or when direct edits were made during the review, and a result that cannot be verified leaves the proposal pending for the Review tab.
+
+WordCraft 0.22 does not track inserted tables, pictures, footnotes, equations, or links, so Reject would not remove them. In review mode those changes are held with an explicit choice: hold, apply without review, or reload. Nyerast does not build its own approval UI; accept/reject always runs WordCraft's built-in commands.
 
 ## Safety Model
 
