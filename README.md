@@ -63,6 +63,7 @@ Either path produces `Document.pdf` and `Document.docx` (customizable via `outpu
 | :--- | :--- |
 | `nyerast init <dir> [--preset <id>]` | Scaffold a thin academic document workspace (`--eject-template` to copy layout templates locally) |
 | `nyerast build [dir]` | Compile both `Document.pdf` (Typst) and `Document.docx` (OpenXML) |
+| `nyerast live [dir]` | Experimental live DOCX preview in WordCraft (preview only; Markdown stays source of truth, final output via `nyerast build`) |
 | `nyerast build --docker [dir]` | Compile inside the published `ghcr.io/muadzhdz/nyerast` image, no local Typst or Pandoc needed |
 | `nyerast setup [--docker \| --nix]` | Install the native toolchain, verify the Docker image, or write a project `flake.nix` |
 | `nyerast preset list \| show \| apply \| diff \| scan` | Inspect, apply, compare, or extract formatting presets from a guideline PDF |
@@ -109,7 +110,7 @@ args = ["-y", "nyerast", "mcp"]
 
 ## Documentation
 
-- [Getting Started](docs/getting-started.md)
+- [Getting Started](docs/getting-started.md) · [Live Preview (Experimental)](docs/live.md)
 - [Preset Guide](docs/preset-guide.md) · [Preset Sources & Verification Ledger](docs/preset-sources.md) · [Preset Schema](docs/preset-schema.md)
 - [Metadata Schema](docs/metadata-schema.md) · [Template & Localization Guide](docs/template-guide.md)
 - [AI Authoring & Humanizer Prompt](docs/prompt.md) · [Markdown Syntax Cheatsheet](docs/syntax-cheatsheet.md)

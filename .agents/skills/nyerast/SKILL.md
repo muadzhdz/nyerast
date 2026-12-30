@@ -2,7 +2,7 @@
 name: nyerast
 description: >-
   Academic Document & Thesis Generator (Markdown to Typst PDF + OpenXML DOCX) with native MCP Tools for AI Agents.
-  Use when scaffolding, drafting, auditing, verifying citations, or compiling academic documents, theses, reports, or journal papers.
+  Use when scaffolding, drafting, auditing, verifying citations, live previewing in WordCraft, or compiling academic documents, theses, reports, or journal papers.
 ---
 
 # Nyerast: AI-Native Academic Document Engine
@@ -29,7 +29,15 @@ Prefer native MCP tools whenever available:
 | **Writing Pattern Audit** | `nyerast_audit({ target_dir, strict })` | `nyerast audit --strict --json` |
 | **Document Statistics** | `nyerast_stats({ target_dir })` | `nyerast stats --json` |
 | **Import External Docs** | `nyerast_import({ source_file, target_dir, target_file })` | `nyerast import <file>` |
+| **Live Preview (Experimental)** | Resource `nyerast://docs/live` | `nyerast live [dir]` |
 | **Compile PDF & DOCX** | `nyerast_build({ target_dir, format: "all" \| "pdf" \| "docx" })` | `nyerast build` |
+
+## Live Preview Rules (`nyerast live`, Experimental)
+
+When the user asks for live DOCX preview in WordCraft (`nyerast live`, requires optional WordCraft `>= 0.19.0`; details in `references/live.md` and MCP resource `nyerast://docs/live`):
+- **Markdown is the source of truth**: Always edit `chapters/*.md`, `cover.md`, `metadata.yml`, and `references.bib` — never tell the user or an agent to edit the manuscript inside WordCraft.
+- **WordCraft is preview only**: Treat WordCraft strictly as a read-only visual preview window; never click Restore/Discard on its recovery screen and never touch user documents.
+- **Staging output is not the deliverable**: Live staging files skip final page-number resolution by default and live in temporary storage. Always run `nyerast_build` or `nyerast build` to produce final PDF and DOCX deliverables.
 
 ## Presets, Localization & Output Naming
 
