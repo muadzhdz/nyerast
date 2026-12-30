@@ -1324,7 +1324,10 @@ async function runTests() {
     asyncScheduler.trigger("a.md");
     await new Promise((r) => setTimeout(r, 20));
     asyncScheduler.trigger("fail.md");
-    await new Promise((r) => setTimeout(r, 120));
+    const asyncDeadline = Date.now() + 5000;
+    while (asyncErrors.length === 0 && Date.now() < asyncDeadline) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
     asyncScheduler.dispose();
     assert.deepStrictEqual(asyncRuns, ["start:a.md", "end:a.md", "start:fail.md", "end:fail.md"]);
     assert.deepStrictEqual(asyncErrors, ["boom"]);
