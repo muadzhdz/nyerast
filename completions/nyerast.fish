@@ -49,6 +49,8 @@ complete -c nyerast -n "__fish_seen_subcommand_from live" -l page-numbers -d "Re
 complete -c nyerast -n "__fish_seen_subcommand_from live" -l debounce -d "Watch debounce delay in ms" -r
 complete -c nyerast -n "__fish_seen_subcommand_from live" -l port -d "WordCraft loopback control port" -r
 complete -c nyerast -n "__fish_seen_subcommand_from live" -l connect -d "Attach to running WordCraft host:port" -r
+complete -c nyerast -n "__fish_seen_subcommand_from live" -l agent -d "Attribute staging edits to this agent name" -r
+complete -c nyerast -n "__fish_seen_subcommand_from live" -l notify -d "Generic OS notification at session start/end"
 complete -c nyerast -n "__fish_seen_subcommand_from live" -F
 complete -c nyerast -n "__fish_seen_subcommand_from build docx" -l docx-only -d "Compile DOCX only"
 complete -c nyerast -n "__fish_seen_subcommand_from build docx" -s o -l output -d "Custom DOCX output path" -r -F

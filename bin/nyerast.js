@@ -126,6 +126,8 @@ function showHelp() {
     --nix                   Write a flake.nix into this project (setup --nix)
     --review                Propose nyerast live saves as WordCraft tracked changes to accept/reject (experimental)
     --reload-only           Always reload staging revisions during nyerast live; briefly opens a second window (experimental)
+    --agent <name>          Attribute nyerast live staging edits to this agent name (experimental)
+    --notify                Generic OS notification at nyerast live session start/end (experimental, off by default)
 
   EXAMPLES:
     nyerast init my-thesis --preset standard

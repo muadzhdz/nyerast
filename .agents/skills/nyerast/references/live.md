@@ -28,12 +28,37 @@ nyerast live --review [dir]
 | Option | Purpose |
 | :--- | :--- |
 | `--review` | Propose each save as native WordCraft tracked changes. Accept or reject them in WordCraft's Review tab, then save again. |
+| `--agent <name>` | Name the agent staging edits are attributed to in review mode (see Agent Identity). |
+| `--notify` | Send a generic OS notification when the session starts and ends. Off by default. |
 | `--reload-only` | Explicit opt-in that always reloads new staging revisions. Reloading briefly opens a second WordCraft window, so it is never the default. |
 | `--page-numbers` | Run `docx-pagenum.py` on live rebuilds. Skipped by default for fast turnaround (~0.8s vs ~3.4s). |
 | `--debounce <ms>` | File-watch debounce delay in milliseconds (default: `350`). |
 | `--port <port>` | Reuse an existing WordCraft control server on `127.0.0.1:<port>`, or launch one on that port. |
 | `--connect <host:port>` | Attach only to an already-running loopback WordCraft control server (`127.0.0.1`, `localhost`, or `[::1]`). Never launches a new WordCraft instance. |
 | `-h`, `--help` | Print usage and options. |
+
+## Continuous Sessions
+
+One session runs from an empty project to the final build in a single staging window:
+
+- **Empty start**: In an empty directory, `nyerast live` creates a minimal template-shaped scaffold (`metadata.yml`, `cover.md`, `references.bib`, `chapters/01-start.md`) and opens the preview before any content is written. A non-empty directory without chapters is left untouched; run `nyerast init` there instead.
+- **Micro-stages**: Write the cover, contents, chapters, tables, and bibliography in small saves. Each save patches the same window in place; directories created mid-session (`chapters/`, `images/`) are watched automatically.
+- **Held resync**: A held change is retried in the same session once the source is fixed. Before patching, Nyerast validates the open document's text hash and undo depth against the moment the change was held; a direct edit or undo in between blocks the patch instead of anchoring against a changed document. Reload still happens only on your explicit choice or `--reload-only`.
+- **Final build**: Run `nyerast build` for the deliverables at any point; the preview window stays open until you stop the session with Ctrl+C.
+- **One session at a time**: An atomic per-user session lock (owner PID and start time, same behavior on Linux, macOS, and Windows) refuses a second `nyerast live` cleanly before any window opens. A lock left by a crashed session or a previous boot is recovered automatically.
+
+## Agent Identity
+
+Staging edits can carry the active agent's name, so review shows who proposed each change:
+
+- **Precedence**: `--agent <name>`, then the MCP client name from the handshake (the MCP server passes it to live sessions it spawns), then the `NYERAST_AGENT` environment variable, then an explicit config alias (`NYERAST_AGENT_ALIAS`, or `agentAlias` in the nyerast config file under your config directory), then an environment heuristic that is always labeled `(guessed)`, then you (git `user.name`, then OS username).
+- **Attribution scope**: The agent name is set only during each staging operation and your original author is restored immediately after, including when the operation fails. If the session crashes or the connection drops mid-operation, the original author is restored automatically on the next session.
+- **Final metadata stays clean**: Track Changes authorship and document metadata are separate. Review attribution is preserved in the preview, while the final DOCX `creator`/`lastModifiedBy` metadata never carries the agent name.
+- Direct edits without track changes carry no attribution; use `--review` to see revisions under the agent's name.
+
+## Status and Notifications
+
+The terminal shows a one-line session status (agent, patch count, duration, held state). On a TTY it updates in place; in pipes, CI, `NO_COLOR`, or `TERM=dumb` it prints plain lines with no ANSI sequences. `--notify` additionally sends a generic OS notification ("Live preview session started/ended") at session start and end only. It is off by default, fails silently, and is skipped in headless, SSH, and CI environments.
 
 ## How It Works
 

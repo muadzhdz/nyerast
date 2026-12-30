@@ -39,6 +39,8 @@ When the user asks for live DOCX preview in WordCraft (`nyerast live`, requires 
 - **WordCraft is preview only**: Treat WordCraft strictly as a read-only visual preview (one WordCraft instance, one staging document; pre-existing user documents stay open untouched in their own windows); never click Restore/Discard on its recovery screen and never touch user documents.
 - **One staging window**: Default saves patch the staging document in place and never open a second window. Changes that cannot patch safely are held for an explicit user choice; reload only happens on explicit approval or `--reload-only`.
 - **Review mode**: `nyerast live --review` proposes each save as WordCraft's native tracked changes; the user accepts/rejects in WordCraft's Review tab, then saves again. Never build a custom approval UI.
+- **Continuous session**: One session runs from an empty project (minimal scaffold) through micro-stage saves to the final build in the same window. A per-user session lock refuses a second `nyerast live`; held changes resync in-session after hash/undo validation, and reload still needs explicit approval or `--reload-only`.
+- **Agent identity**: Pass `--agent <name>` (or set `NYERAST_AGENT`) so review revisions are attributed to you as the agent; heuristics are labeled guessed. Attribution covers staging only — the user's author is restored after every operation and final DOCX metadata stays clean.
 - **Staging output is not the deliverable**: Live staging files skip final page-number resolution by default and live in temporary storage. Always run `nyerast_build` or `nyerast build` to produce final PDF and DOCX deliverables.
 
 ## Presets, Localization & Output Naming

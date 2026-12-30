@@ -122,6 +122,8 @@ _nyerast() {
                         '--debounce[Watch debounce delay in ms]:ms:' \
                         '--port[WordCraft loopback control port]:port:' \
                         '--connect[Attach to running WordCraft host:port]:endpoint:' \
+                        '--agent[Attribute staging edits to this agent name]:name:' \
+                        '--notify[Generic OS notification at session start/end]' \
                         '*:directory:_files -/'
                     ;;
                 build|docx)
