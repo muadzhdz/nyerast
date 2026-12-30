@@ -5,7 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
 const PKG_VERSION = require("../package.json").version;
-const { getPythonCommand, runBuildCli } = require("../lib/build");
+const { getPythonCommand, runBuildCli, toolchainGuidance } = require("../lib/build");
 const { runPreset } = require("../lib/preset");
 const { runClean } = require("../lib/clean");
 const { runView } = require("../lib/view");
@@ -16,10 +16,45 @@ const command = args[0] || "help";
 
 function exitWithProcess(proc, operation) {
   if (proc.error) {
-    console.error(operation + " could not start: " + proc.error.message);
+    console.error(operation + " could not start. Check that it is installed and on PATH.");
     process.exit(1);
   }
   process.exit(Number.isInteger(proc.status) ? proc.status : 1);
+}
+
+const KNOWN_COMMANDS = [
+  "build", "pdf", "docx", "view", "watch", "clean", "doctor", "check", "audit", "forensics",
+  "citations", "stats", "test", "init", "import", "ingest", "preset", "bundle", "mcp", "server",
+  "sync-hosts", "setup", "uninstall", "help", "version"
+];
+
+function editDistance(a, b) {
+  const rows = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) rows[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      rows[i][j] = Math.min(
+        rows[i - 1][j] + 1,
+        rows[i][j - 1] + 1,
+        rows[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
+      );
+    }
+  }
+  return rows[a.length][b.length];
+}
+
+function suggestCommand(input) {
+  let best = null;
+  let bestDistance = Infinity;
+  for (const candidate of KNOWN_COMMANDS) {
+    const distance = editDistance(String(input).toLowerCase(), candidate);
+    if (distance < bestDistance) {
+      best = candidate;
+      bestDistance = distance;
+    }
+  }
+  const threshold = Math.max(2, Math.floor(String(input).length / 3));
+  return bestDistance <= threshold ? best : null;
 }
 
 function showHelp() {
@@ -104,6 +139,10 @@ function runPythonScript(scriptName, scriptArgs, label) {
     stdio: "inherit",
     env: Object.assign({}, process.env, { PYTHONUTF8: "1" })
   });
+  if (proc.error) {
+    console.error(label + " could not start.\n" + toolchainGuidance(["python"]));
+    process.exit(1);
+  }
   exitWithProcess(proc, label);
 }
 
@@ -263,9 +302,16 @@ switch (command) {
   case "-h":
     showHelp();
     break;
-  default:
+  default: {
     console.error("Unknown command: " + command);
-    showHelp();
+    const suggestion = suggestCommand(command);
+    if (suggestion) {
+      console.error("Did you mean `nyerast " + suggestion + "`?");
+      console.error("Run `nyerast help` to see all commands.");
+    } else {
+      showHelp();
+    }
     process.exit(1);
     break;
+  }
 }

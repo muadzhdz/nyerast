@@ -292,7 +292,7 @@ async function runTests() {
 
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
     assert.strictEqual(pkg.name, "nyerast");
-    assert.strictEqual(pkg.version, "0.1.2");
+    assert.strictEqual(pkg.version, "0.1.3");
     assert.strictEqual(pkg.main, "bin/nyerast.js");
     assert.deepStrictEqual(pkg.bin, {
       nyerast: "bin/nyerast.js",
@@ -313,6 +313,31 @@ async function runTests() {
 
     const unknownRes = runCli(["definitely-not-a-command"]);
     assert.strictEqual(unknownRes.status, 1);
+    const typoRes = runCli(["biuld"]);
+    assert.strictEqual(typoRes.status, 1);
+    assert.match(typoRes.stderr, /Did you mean `nyerast build`\?/);
+    assert.strictEqual(typoRes.stderr.includes("BUILD & PREVIEW"), false);
+    const initNixRes = runCli(["init", "blabla", "--nix"]);
+    assert.strictEqual(initNixRes.status, 1);
+    assert.match(initNixRes.stderr, /Did you mean `nyerast setup --nix`\?/);
+    const initDockerRes = runCli(["init", "blabla", "--docker"]);
+    assert.strictEqual(initDockerRes.status, 1);
+    assert.match(initDockerRes.stderr, /Did you mean `nyerast setup --docker`\?/);
+    const emptyBuildDir = path.join(tmpRoot, "empty-build");
+    fs.mkdirSync(emptyBuildDir, { recursive: true });
+    const emptyBuildRes = runCli(["build", emptyBuildDir]);
+    assert.strictEqual(emptyBuildRes.status, 1);
+    if (hasCommand("pandoc") && hasCommand("typst")) {
+      assert.match(emptyBuildRes.stderr, /nyerast init <dir>/);
+    }
+    const setupDockerRes = spawnSync(process.execPath, [path.join(ROOT, "bin/nyerast.js"), "setup", "--docker"], {
+      cwd: tmpRoot,
+      encoding: "utf8",
+      env: Object.assign({}, process.env, { PATH: path.join(tmpRoot, "no-bin") })
+    });
+    assert.strictEqual(setupDockerRes.status, 1);
+    assert.match(setupDockerRes.stderr, /Docker could not start\. Is Docker installed and running\?/);
+    assert.strictEqual(/ENOENT|spawnSync/.test(setupDockerRes.stderr), false);
 
     const unknownCitationsRes = runCli(["citations", "bogus"]);
     assert.strictEqual(unknownCitationsRes.status, 1);
@@ -519,11 +544,32 @@ async function runTests() {
       assert.strictEqual(fs.existsSync(path.join(ROOT, "completions/laporan." + ext)), false);
     }
 
-    const dockerArgs = setupMod.buildDockerArgs("/workspace/demo");
+    const dockerArgs = setupMod.buildDockerArgs("/workspace/demo", { platform: "linux", uid: 1000, gid: 1000 });
     assert.ok(dockerArgs.includes("ghcr.io/muadzhdz/nyerast"));
-    const buildDockerArgs = require("../lib/build").buildDockerArgs("/workspace/demo", "build");
+    assert.ok(dockerArgs.join(" ").includes("--user 1000:1000"));
+    assert.ok(dockerArgs.join(" ").includes("-e HOME=/tmp"));
+    const buildDockerArgs = require("../lib/build").buildDockerArgs("/workspace/demo", "build", { platform: "linux", uid: 1000, gid: 1000 });
     assert.ok(buildDockerArgs.includes("ghcr.io/muadzhdz/nyerast"));
     assert.ok(buildDockerArgs.join(" ").includes("/workspace/demo:/workspace"));
+    assert.ok(buildDockerArgs.join(" ").includes("--user 1000:1000"));
+    assert.ok(buildDockerArgs.join(" ").includes("-e HOME=/tmp"));
+    const winDockerArgs = require("../lib/build").buildDockerArgs("/workspace/demo", "build", { platform: "win32", uid: 1000, gid: 1000 });
+    assert.strictEqual(winDockerArgs.includes("--user"), false);
+    const macSetupArgs = setupMod.buildDockerArgs("/workspace/demo", { platform: "darwin", uid: 501, gid: 20 });
+    assert.strictEqual(macSetupArgs.includes("--user"), false);
+    const buildModForGuidance = require("../lib/build");
+    assert.match(buildModForGuidance.toolchainGuidance(["typst", "pandoc"], "darwin"), /brew install typst pandoc/);
+    assert.match(buildModForGuidance.toolchainGuidance(["typst"], "win32"), /winget install --id Typst\.Typst/);
+    assert.match(buildModForGuidance.toolchainGuidance(["pandoc"], "win32"), /JohnMacFarlane\.Pandoc/);
+    const linuxGuidance = buildModForGuidance.toolchainGuidance(["typst", "pandoc"], "linux");
+    assert.match(linuxGuidance, /github\.com\/typst\/typst\/releases/);
+    assert.match(linuxGuidance, /pandoc\.org\/installing\.html/);
+    assert.match(linuxGuidance, /nyerast build --docker/);
+    assert.match(linuxGuidance, /nyerast setup --nix/);
+    assert.throws(
+      () => buildModForGuidance.assertToolchain("build", { missingTools: ["pandoc"], platform: "linux" }),
+      (err) => /Missing required tool: Pandoc/.test(err.message) && !/ENOENT|spawnSync/.test(err.message)
+    );
     assert.strictEqual(fs.existsSync(path.join(ROOT, "templates/flake.nix")), true);
     assert.ok(fs.readFileSync(path.join(ROOT, "templates/flake.nix"), "utf8").includes("pkgs.typst"));
     const setupSource = fs.readFileSync(path.join(ROOT, "lib/setup.js"), "utf8");

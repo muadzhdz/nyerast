@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-30
+
+### Fixed
+- **Docker Output Ownership**: `nyerast build --docker` now runs as the host user on Linux, so outputs are no longer root-owned.
+- **Missing Toolchain Guidance**: `doctor` and `build` now name missing tools, show verified install commands, and offer the `--docker` / `--nix` shortcuts instead of raw spawn errors.
+- **Command Suggestions**: Unknown commands and misplaced `init --docker` / `init --nix` flags now suggest the correct command.
+
+### Changed
+- **Docker-First Quickstart**: README and Getting Started now lead with the Docker path, mark ImageMagick optional, and document the npm Nix flow (`setup --nix` -> `nix develop` -> `build`).
+
+### CI
+- **Supply-Chain Hardening**: GitHub Actions are pinned to commit SHAs with Dependabot updates, and a security policy was added.
+
 ## [0.1.2] - 2026-12-26
 
 ### Added

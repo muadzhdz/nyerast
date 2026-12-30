@@ -32,7 +32,20 @@ Built for researchers, graduate students, engineers, and AI coding agents across
 
 ## Quickstart
 
-Install [Node.js 18+](https://nodejs.org/), Pandoc 3.7+, Typst 0.14+ (0.15+ recommended), Python 3, and ImageMagick (or use `nix develop` / `nyerast setup`):
+### Docker (fastest)
+
+Requires [Node.js 18+](https://nodejs.org/) and [Docker](https://docs.docker.com/get-docker/). Typst, Pandoc, and Python run inside the published image:
+
+```sh
+npm install -g nyerast
+nyerast init my-thesis --preset thesis
+cd my-thesis
+nyerast build --docker
+```
+
+### Native
+
+Requires [Node.js 18+](https://nodejs.org/), Typst 0.14+ (0.15+ recommended), Pandoc 3.7+, and Python 3. ImageMagick is optional. Run `nyerast setup` to install the toolchain, or `nyerast doctor` to check what is missing:
 
 ```sh
 npm install -g nyerast
@@ -42,7 +55,7 @@ nyerast doctor
 nyerast build
 ```
 
-`nyerast build` produces `Document.pdf` and `Document.docx` (customizable via `output_name` in `metadata.yml`). To run without global installation, use `npx nyerast`.
+Either path produces `Document.pdf` and `Document.docx` (customizable via `output_name` in `metadata.yml`). To run without a global installation, use `npx nyerast`.
 
 ## Core Commands
 
@@ -50,6 +63,8 @@ nyerast build
 | :--- | :--- |
 | `nyerast init <dir> [--preset <id>]` | Scaffold a thin academic document workspace (`--eject-template` to copy layout templates locally) |
 | `nyerast build [dir]` | Compile both `Document.pdf` (Typst) and `Document.docx` (OpenXML) |
+| `nyerast build --docker [dir]` | Compile inside the published `ghcr.io/muadzhdz/nyerast` image, no local Typst or Pandoc needed |
+| `nyerast setup [--docker \| --nix]` | Install the native toolchain, verify the Docker image, or write a project `flake.nix` |
 | `nyerast preset list \| show \| apply \| diff \| scan` | Inspect, apply, compare, or extract formatting presets from a guideline PDF |
 | `nyerast doctor [dir]` | Check dependencies, Markdown syntax, local images, and citation keys |
 | `nyerast citations verify` | Verify DOI reachability and metadata against Crossref (`--offline` for air-gapped checks) |
@@ -59,11 +74,14 @@ nyerast build
 | `nyerast sync-hosts` | Register Nyerast MCP server & agent skills in Antigravity, Claude Code, Codex CLI, OpenCode, Kiro, Grok |
 | `nyerast help` | Show all CLI commands and options |
 
-## Nix Development Shell
+## Nix
+
+Write a project flake, enter it, then build with the pinned toolchain:
 
 ```sh
+nyerast setup --nix
 nix develop
-node bin/nyerast.js build templates/default
+nyerast build
 ```
 
 ## MCP Integration

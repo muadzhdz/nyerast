@@ -1,4 +1,4 @@
-# Getting Started: Zero to Publication-Ready Document (Nyerast v0.1.0)
+# Getting Started: Zero to Publication-Ready Document
 
 Welcome to **Nyerast** — a zero-dependency Node.js CLI and native MCP server that compiles modular Markdown into **Typst PDF** and **Microsoft Word (OpenXML DOCX)** across Linux, macOS, and Windows.
 
@@ -8,10 +8,10 @@ Welcome to **Nyerast** — a zero-dependency Node.js CLI and native MCP server t
 
 | Path | Prerequisites | Best For |
 | :--- | :--- | :--- |
-| **[A. npx / Global CLI](#option-a-npx--global-cli-recommended)** | Node.js 18+, Pandoc, Typst, Python 3, ImageMagick | Authors building theses, reports, or papers in any directory |
+| **[A. npx / Global CLI](#option-a-npx--global-cli-recommended)** | Node.js 18+, Pandoc 3.7+, Typst 0.14+, Python 3 (ImageMagick optional) | Authors building theses, reports, or papers in any directory |
 | **[B. Native MCP Server](#option-b-native-mcp-server-for-ai-agents)** | Antigravity / Claude Code / Codex CLI / OpenCode / Kiro / Grok | AI agents scaffolding, grounding citations, auditing, and compiling autonomously |
 | **[C. Nix Flake](#option-c-nix-flake-reproducible-toolchain)** | Nix (`nix develop`) | Isolated Linux/macOS toolchain with pinned Pandoc, Typst, Python, ImageMagick, and Poppler |
-| **[D. Docker Container](#option-d-docker-container)** | Docker Desktop / Engine | Building documents without installing local typesetting binaries |
+| **[D. Docker Container](#option-d-docker-container)** | Node.js 18+, Docker Desktop / Engine | Building documents without installing local typesetting binaries |
 
 ---
 
@@ -128,17 +128,25 @@ args = ["-y", "nyerast", "mcp"]
 
 ## Option C: Nix Flake (Reproducible Toolchain)
 
+Inside your project, write the bundled flake, enter it, then build:
+
 ```sh
+nyerast setup --nix
 nix develop
-node bin/nyerast.js build templates/default
+nyerast build
 ```
 
 ---
 
 ## Option D: Docker Container
 
+No local Typst, Pandoc, or Python needed. Build inside the published image:
+
 ```sh
-docker compose run --rm nyerast
+npm install -g nyerast
+nyerast init my-thesis --preset thesis
+cd my-thesis
+nyerast build --docker
 ```
 
 ---
