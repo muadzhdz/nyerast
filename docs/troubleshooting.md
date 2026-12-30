@@ -32,7 +32,7 @@ Nyerast will generate `MyThesis.pdf`, `MyThesis.docx`, and `dist/MyThesis-Bundle
 
 ### Fix
 1. Run `nyerast doctor` to inspect detected binary paths and versions.
-2. Run `nyerast setup` (Linux/macOS/Windows) or install dependencies via Nix (`nix develop`) / Homebrew (`brew install pandoc typst imagemagick poppler`).
+2. Run `nyerast setup` (Linux/macOS/Windows), install dependencies via Homebrew (`brew install pandoc typst`), or skip local setup with `nyerast build --docker` / `nyerast setup --nix`. ImageMagick is optional.
 3. **Windows `PATH`**: After running `scripts/setup-deps.ps1`, open a fresh terminal session so updated `PATH` entries take effect.
 
 ---
