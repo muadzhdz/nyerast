@@ -1,9 +1,14 @@
 "use strict";
 
 const assert = require("assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
 const zlib = require("zlib");
 
 const diff = require("../lib/docx-diff");
+const buildMod = require("../lib/build");
+const initMod = require("../lib/init");
 
 let passed = 0;
 
@@ -153,6 +158,29 @@ function runTests() {
     const multiDisk = Buffer.from(baseZip);
     multiDisk.writeUInt16LE(1, multiDisk.length - 18);
     assert.throws(() => diff.openZip(multiDisk), /multi-disk/);
+
+    const cdOverflowName = Buffer.from(baseZip);
+    const cdOffset = cdOverflowName.readUInt32LE(cdOverflowName.length - 6);
+    cdOverflowName.writeUInt16LE(4096, cdOffset + 28);
+    assert.throws(() => diff.openZip(cdOverflowName), /exceeds central directory bounds/);
+
+    const cdOverflowExtra = Buffer.from(baseZip);
+    cdOverflowExtra.writeUInt16LE(500, cdOffset + 30);
+    assert.throws(() => diff.openZip(cdOverflowExtra), /exceeds central directory bounds/);
+
+    const cdOverflowComment = Buffer.from(baseZip);
+    cdOverflowComment.writeUInt16LE(500, cdOffset + 32);
+    assert.throws(() => diff.openZip(cdOverflowComment), /exceeds central directory bounds/);
+
+    const cdSizeMismatch = Buffer.from(baseZip);
+    const origDirSize = cdSizeMismatch.readUInt32LE(cdSizeMismatch.length - 10);
+    const padded = Buffer.concat([
+      cdSizeMismatch.subarray(0, cdSizeMismatch.length - 22),
+      Buffer.alloc(4),
+      cdSizeMismatch.subarray(cdSizeMismatch.length - 22)
+    ]);
+    padded.writeUInt32LE(origDirSize + 4, padded.length - 10);
+    assert.throws(() => diff.openZip(padded), /central directory size mismatch/);
   });
 
   check("XML parser decodes entities, CDATA, BOM, and attributes", () => {
@@ -430,6 +458,106 @@ function runTests() {
     assert.strictEqual(res.patches[1].after, "Citations are rebuilt by Pandoc on every single save.");
   });
 
+  check("planInsert reloads when anchor block has complex features or is not a plain paragraph (B-02)", () => {
+    const complexAnchors = [
+      ["math", "<w:p>" + run("Equation: ") + "<m:oMath><m:r><m:t>E=mc^2</m:t></m:r></m:oMath></w:p>"],
+      ["note", "<w:p>" + run("Supported claim.") + "<w:r><w:footnoteReference w:id=\"1\"/></w:r></w:p>"],
+      ["image", "<w:p><w:r><w:drawing><wp:inline/></w:drawing></w:r>" + run("Figure 1 caption.") + "</w:p>"],
+      ["field", "<w:p>" + run("Page ") + "<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>" + run("1") + "</w:p>"],
+      ["table", TABLE],
+      ["unsafe-anchor", "<w:p><w:hyperlink w:anchor=\"sec-1\">" + run("Linked anchor.") + "</w:hyperlink></w:p>"],
+      ["unsafe-anchor", "<w:p><w:bookmarkStart w:id=\"1\" w:name=\"bm\"/>" + run("Bookmarked heading.") + "<w:bookmarkEnd w:id=\"1\"/></w:p>"],
+      ["unsafe-anchor", "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr>" + run("List item anchor.") + "</w:p>"],
+      ["unsafe-anchor", "<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr>" + run("Centered anchor.") + "</w:p>"],
+      ["unsafe-anchor", "<w:p>" + run("Colored anchor.", "<w:color w:val=\"AA0000\"/>") + "</w:p>"],
+      ["unsafe-anchor", "<w:p><w:customWrapper>" + run("Hidden ") + "</w:customWrapper>" + run("Visible anchor.") + "</w:p>"]
+    ];
+    for (const [expectedCode, anchorXml] of complexAnchors) {
+      const prevBlocks = [BASE[0], anchorXml, BASE[3]];
+      const nextBlocks = [BASE[0], anchorXml, para("Inserted right after complex anchor."), BASE[3]];
+      const res = diff.diffDocx(docx(prevBlocks), docx(nextBlocks));
+      assert.strictEqual(res.action, "reload", "insert after " + expectedCode + " anchor must reload");
+      assert.ok(codes(res).includes(expectedCode), "expected " + expectedCode + ", got " + JSON.stringify(codes(res)));
+      assert.deepStrictEqual(res.patches, []);
+    }
+  });
+
+  check("planReplaceParagraph checks simpleProps and reloads instead of dropping direct paragraph properties (B-03)", () => {
+    const pPr = "<w:pPr><w:pStyle w:val=\"BodyText\"/><w:jc w:val=\"center\"/><w:ind w:left=\"720\"/></w:pPr>";
+    const prevCentered = [
+      BASE[0],
+      "<w:p>" + pPr + run("Direct properties must never be dropped silently.") + "</w:p>"
+    ];
+    const nextCenteredBold = [
+      BASE[0],
+      "<w:p>" + pPr + run("Direct properties ") + run("must never", "<w:b/>") + run(" be dropped silently.") + "</w:p>"
+    ];
+    const res = diff.diffDocx(docx(prevCentered), docx(nextCenteredBold));
+    assert.strictEqual(res.action, "reload");
+    assert.deepStrictEqual(codes(res), ["paragraph-properties"]);
+    assert.deepStrictEqual(res.patches, []);
+
+    const prevMultiRun = [
+      BASE[0],
+      "<w:p>" + pPr + run("Keep ") + run("remove-me", "<w:b/>") + run(" tail.") + "</w:p>"
+    ];
+    const nextMultiRun = [
+      BASE[0],
+      "<w:p>" + pPr + run("Keep ") + run("", "<w:b/>") + run(" tail.") + "</w:p>"
+    ];
+    const resFallback = diff.diffDocx(docx(prevMultiRun), docx(nextMultiRun));
+    assert.strictEqual(resFallback.action, "reload");
+    assert.deepStrictEqual(codes(resFallback), ["paragraph-properties"]);
+
+    const insertedDirect = BASE.concat(["<w:p>" + pPr + run("Inserted centered paragraph.") + "</w:p>"]);
+    const resInsert = diff.diffDocx(docx(BASE), docx(insertedDirect));
+    assert.strictEqual(resInsert.action, "reload");
+    assert.deepStrictEqual(codes(resInsert), ["paragraph-properties"]);
+  });
+
+  check("planRunTextPatch expands one token so replace is never empty, falling back to replaceParagraph on whole-run deletion (B-04)", () => {
+    const midDelPrev = [para("Markdown stays the unique source of truth.")];
+    const midDelNext = [para("Markdown stays the source of truth.")];
+    const midRes = diff.diffDocx(docx(midDelPrev), docx(midDelNext));
+    assert.strictEqual(midRes.action, "patch");
+    assert.strictEqual(midRes.patches[0].type, "replaceText");
+    assert.strictEqual(midRes.patches[0].find, "the unique ");
+    assert.strictEqual(midRes.patches[0].replace, "the ");
+    assert.ok(midRes.patches[0].replace.length > 0);
+
+    const startDelPrev = [para("Alpha beta gamma.")];
+    const startDelNext = [para("beta gamma.")];
+    const startRes = diff.diffDocx(docx(startDelPrev), docx(startDelNext));
+    assert.strictEqual(startRes.action, "patch");
+    assert.strictEqual(startRes.patches[0].type, "replaceText");
+    assert.strictEqual(startRes.patches[0].find, "Alpha beta");
+    assert.strictEqual(startRes.patches[0].replace, "beta");
+
+    const endDelPrev = [para("Alpha beta gamma.")];
+    const endDelNext = [para("Alpha beta")];
+    const endRes = diff.diffDocx(docx(endDelPrev), docx(endDelNext));
+    assert.strictEqual(endRes.action, "patch");
+    assert.strictEqual(endRes.patches[0].type, "replaceText");
+    assert.strictEqual(endRes.patches[0].find, "beta gamma.");
+    assert.strictEqual(endRes.patches[0].replace, "beta");
+
+    const wholeRunPrev = [para([run("Prefix "), run("removable", "<w:b/>"), run(" suffix.")])];
+    const wholeRunNext = [para([run("Prefix "), run("", "<w:b/>"), run(" suffix.")])];
+    const wholeRunRes = diff.diffDocx(docx(wholeRunPrev), docx(wholeRunNext));
+    assert.strictEqual(wholeRunRes.action, "patch");
+    assert.strictEqual(wholeRunRes.patches[0].type, "replaceParagraph");
+    assert.strictEqual(wholeRunRes.patches[0].find, "Prefix removable suffix.");
+    assert.deepStrictEqual(wholeRunRes.patches[0].runs, [
+      { text: "Prefix " },
+      { text: " suffix." }
+    ]);
+
+    const wholeParaPrev = [para("OnlyWord")];
+    const wholeParaNext = [para("")];
+    const wholeParaRes = diff.diffDocx(docx(wholeParaPrev), docx(wholeParaNext));
+    assert.strictEqual(wholeParaRes.action, "reload");
+  });
+
   check("diff output is deterministic", () => {
     const next = BASE.slice(0, 2).concat([para("Changed citation sentence."), TABLE, BASE[3]]);
     const first = diff.diffDocx(docx(BASE), docx(next));
@@ -437,6 +565,35 @@ function runTests() {
     assert.deepStrictEqual(first, second);
     assert.strictEqual(first.action, "reload");
   });
+
+  if (buildMod.findMissingTools("docx").length === 0) {
+    check("real buildDocx integration: one-word Markdown edit produces granular patch", () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nyerast-docx-diff-integ-"));
+      try {
+        const projDir = path.join(tmpDir, "project");
+        initMod.initProject({ targetDir: projDir, preset: "standard", silent: true });
+        const chapterFile = path.join(projDir, "chapters", "chapter1-introduction.md");
+        const originalMd = fs.readFileSync(chapterFile, "utf8");
+        assert.ok(originalMd.includes("academic"), "expected fixture word in chapter1-introduction.md");
+        const docx1 = path.join(tmpDir, "rev1.docx");
+        const docx2 = path.join(tmpDir, "rev2.docx");
+        buildMod.buildDocx(projDir, { outputPath: docx1, skipPageNumbers: true, silent: true });
+        fs.writeFileSync(chapterFile, originalMd.replace("academic", "scholarly"), "utf8");
+        buildMod.buildDocx(projDir, { outputPath: docx2, skipPageNumbers: true, silent: true });
+        const result = diff.diffDocx(fs.readFileSync(docx1), fs.readFileSync(docx2));
+        assert.strictEqual(result.action, "patch", "real buildDocx one-word edit must return action patch, got: " + JSON.stringify(result.reasons));
+        assert.strictEqual(result.patches.length, 1);
+        assert.strictEqual(result.patches[0].type, "replaceText");
+        assert.ok(result.patches[0].find.includes("academic"));
+        assert.ok(result.patches[0].replace.includes("scholarly"));
+        assert.ok(result.patches[0].replace.length > 0);
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    });
+  } else {
+    console.log("  - Skipping real buildDocx integration test (pandoc/python unavailable)");
+  }
 
   console.log("\nAll OOXML diff tests passed! (" + passed + " checks)");
 }
