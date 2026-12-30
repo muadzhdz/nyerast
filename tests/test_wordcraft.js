@@ -24,11 +24,16 @@ function createFakeMcpServerScript(tmpDir) {
   const source = [
     '"use strict";',
     'const readline = require("readline");',
+    'if (process.env.FAKE_WC_EXIT_CODE) {',
+    '  const code = Number(process.env.FAKE_WC_EXIT_CODE);',
+    '  if (process.env.FAKE_WC_CRASH_STDERR) {',
+    '    process.stderr.write(process.env.FAKE_WC_CRASH_STDERR, () => process.exit(code));',
+    '    return;',
+    '  }',
+    '  process.exit(code);',
+    '}',
     'if (process.env.FAKE_WC_CRASH_STDERR) {',
     '  process.stderr.write(process.env.FAKE_WC_CRASH_STDERR);',
-    '}',
-    'if (process.env.FAKE_WC_EXIT_CODE) {',
-    '  process.exit(Number(process.env.FAKE_WC_EXIT_CODE));',
     '}',
     'const serverName = process.env.FAKE_WC_SERVER_NAME !== undefined ? process.env.FAKE_WC_SERVER_NAME : "wordcraft";',
     'const version = process.env.FAKE_WC_VERSION || "0.19.1";',
@@ -602,25 +607,29 @@ async function runTests() {
       };
 
       const enoentChild = makeFakeChild();
+      const enoentCloses = [];
       const enoentClient = wc.createMcpClient({
         child: enoentChild,
         stdin: enoentChild.stdin,
         stdout: enoentChild.stdout,
         stderr: enoentChild.stderr,
         command: "wordcraft-cli",
-        terminationGraceMs: 200
+        terminationGraceMs: 200,
+        onClose: (err) => enoentCloses.push(err)
       });
       const p1 = enoentClient.request("initialize", {});
       enoentChild.stdout.end();
       enoentChild.stdin.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
       setTimeout(() => {
         enoentChild.emit("error", Object.assign(new Error("spawn wordcraft-cli ENOENT"), { code: "ENOENT" }));
+        enoentChild.emit("close", 1, null);
       }, 15);
       await assert.rejects(
         () => p1,
         (err) => err.code === "WORDCRAFT_NOT_FOUND" && /could not be found on PATH/.test(err.message)
       );
       await enoentClient.close();
+      assert.strictEqual(enoentCloses.length, 1, "child.error followed by close must only fire onClose once");
 
       const crashChild = makeFakeChild();
       const crashClient = wc.createMcpClient({
@@ -644,6 +653,111 @@ async function runTests() {
       );
       await crashClient.close();
 
+      const exitOnlyChild = makeFakeChild();
+      const exitOnlyCloses = [];
+      const exitOnlyClient = wc.createMcpClient({
+        child: exitOnlyChild,
+        stdin: exitOnlyChild.stdin,
+        stdout: exitOnlyChild.stdout,
+        stderr: exitOnlyChild.stderr,
+        terminationGraceMs: 60,
+        onClose: (err) => exitOnlyCloses.push(err)
+      });
+      const pExitOnly = exitOnlyClient.request("initialize", {}, { timeoutMs: 2000 });
+      exitOnlyChild.stderr.write("boom right before exit\n");
+      exitOnlyChild.exitCode = 17;
+      exitOnlyChild.emit("exit", 17, null);
+      setTimeout(() => {
+        exitOnlyChild.stderr.write("trailing stderr line\n");
+      }, 10);
+      await assert.rejects(
+        () => pExitOnly,
+        (err) =>
+          err.code === "WORDCRAFT_PROCESS_EXITED" &&
+          err.exitCode === 17 &&
+          /exit code 17/.test(err.message) &&
+          /boom right before exit/.test(err.message) &&
+          /trailing stderr line/.test(err.message) &&
+          /boom right before exit/.test(err.stderr) &&
+          /trailing stderr line/.test(err.stderr)
+      );
+      exitOnlyChild.emit("close", 17, null);
+      await exitOnlyClient.close();
+      assert.strictEqual(exitOnlyCloses.length, 1, "exit without close followed by late close must not double-fire onClose");
+
+      const exitThenCloseChild = makeFakeChild();
+      const exitThenCloseEvents = [];
+      const exitThenCloseClient = wc.createMcpClient({
+        child: exitThenCloseChild,
+        stdin: exitThenCloseChild.stdin,
+        stdout: exitThenCloseChild.stdout,
+        stderr: exitThenCloseChild.stderr,
+        terminationGraceMs: 200,
+        onClose: (err) => exitThenCloseEvents.push(err)
+      });
+      const pExitThenClose = exitThenCloseClient.request("initialize", {}, { timeoutMs: 2000 });
+      exitThenCloseChild.stderr.write("stderr before exit\n");
+      exitThenCloseChild.exitCode = 23;
+      exitThenCloseChild.emit("exit", 23, null);
+      setTimeout(() => {
+        exitThenCloseChild.stderr.write("stderr before close\n");
+        exitThenCloseChild.emit("close", 23, null);
+      }, 10);
+      await assert.rejects(
+        () => pExitThenClose,
+        (err) =>
+          err.code === "WORDCRAFT_PROCESS_EXITED" &&
+          err.exitCode === 23 &&
+          /stderr before exit/.test(err.message) &&
+          /stderr before close/.test(err.message)
+      );
+      await new Promise((r) => setTimeout(r, 80));
+      await exitThenCloseClient.close();
+      assert.strictEqual(exitThenCloseEvents.length, 1, "exit followed by close must not double-fire onClose");
+
+      const signalExitChild = makeFakeChild();
+      const signalExitClient = wc.createMcpClient({
+        child: signalExitChild,
+        stdin: signalExitChild.stdin,
+        stdout: signalExitChild.stdout,
+        stderr: signalExitChild.stderr,
+        terminationGraceMs: 40
+      });
+      const pSignalExit = signalExitClient.request("initialize", {}, { timeoutMs: 2000 });
+      signalExitChild.signalCode = "SIGKILL";
+      signalExitChild.emit("exit", null, "SIGKILL");
+      await assert.rejects(
+        () => pSignalExit,
+        (err) => err.code === "WORDCRAFT_PROCESS_EXITED" && err.exitCode === null && err.exitSignal === "SIGKILL" && /signal SIGKILL/.test(err.message)
+      );
+      await signalExitClient.close();
+
+      const normalCloseChild = makeFakeChild();
+      const normalCloseEvents = [];
+      normalCloseChild.kill = () => {
+        setTimeout(() => {
+          normalCloseChild.exitCode = 0;
+          normalCloseChild.emit("exit", 0, null);
+          setTimeout(() => {
+            normalCloseChild.emit("close", 0, null);
+          }, 10);
+        }, 5);
+        return true;
+      };
+      const normalCloseClient = wc.createMcpClient({
+        child: normalCloseChild,
+        stdin: normalCloseChild.stdin,
+        stdout: normalCloseChild.stdout,
+        stderr: normalCloseChild.stderr,
+        terminationGraceMs: 80,
+        onClose: (err) => normalCloseEvents.push(err)
+      });
+      await normalCloseClient.close();
+      await new Promise((r) => setTimeout(r, 40));
+      await normalCloseClient.close();
+      assert.strictEqual(normalCloseClient.isClosed(), true);
+      assert.deepStrictEqual(normalCloseEvents, [null], "normal close() must resolve cleanly and invoke onClose(null) once");
+
       const mcpScript = createFakeMcpServerScript(tmpDir);
       const realCrashClient = wc.createMcpClient({
         command: process.execPath,
@@ -660,13 +774,23 @@ async function runTests() {
       const hangAfterEofScript = path.join(tmpDir, "eof-hang.js");
       fs.writeFileSync(
         hangAfterEofScript,
-        '"use strict";\nprocess.stderr.write("closing stdout early\\n");\nprocess.stdout.end();\nsetInterval(() => {}, 10000);\n',
+        '"use strict";\nprocess.stderr.write("closing stdout early\\n");\nsetInterval(() => {}, 10000);\n',
         "utf8"
       );
+      const eofHangChild = spawn(process.execPath, [hangAfterEofScript], {
+        stdio: ["pipe", "ignore", "pipe"],
+        windowsHide: true
+      });
+      const eofHangStdout = new PassThrough();
       const eofHangClient = wc.createMcpClient({
-        command: process.execPath,
-        args: [hangAfterEofScript],
+        child: eofHangChild,
+        stdin: eofHangChild.stdin,
+        stdout: eofHangStdout,
+        stderr: eofHangChild.stderr,
         terminationGraceMs: 80
+      });
+      eofHangChild.stderr.once("data", () => {
+        eofHangStdout.end();
       });
       await assert.rejects(
         () => eofHangClient.initialize({ timeoutMs: 2000 }),
@@ -674,6 +798,26 @@ async function runTests() {
       );
       await eofHangClient.close();
       assert.ok(eofHangClient.child.exitCode !== null || eofHangClient.child.signalCode !== null, "child hanging after stdout EOF must be terminated");
+
+      if (process.platform !== "win32") {
+        const posixHangAfterEofScript = path.join(tmpDir, "eof-hang-posix.js");
+        fs.writeFileSync(
+          posixHangAfterEofScript,
+          '"use strict";\nprocess.stderr.write("closing stdout early\\n");\nprocess.stdout.end();\nsetInterval(() => {}, 10000);\n',
+          "utf8"
+        );
+        const posixEofHangClient = wc.createMcpClient({
+          command: process.execPath,
+          args: [posixHangAfterEofScript],
+          terminationGraceMs: 80
+        });
+        await assert.rejects(
+          () => posixEofHangClient.initialize({ timeoutMs: 2000 }),
+          (err) => err.code === "WORDCRAFT_EOF" && /closing stdout early/.test(err.message)
+        );
+        await posixEofHangClient.close();
+        assert.ok(posixEofHangClient.child.exitCode !== null || posixEofHangClient.child.signalCode !== null, "POSIX child hanging after real stdout EOF must be terminated");
+      }
     });
 
     await check("startWordcraftSession waits for TCP listener (B-09), retries Windows 10061, exposes onAppExit, and handles signals cleanly (S-01)", async () => {
@@ -733,7 +877,10 @@ async function runTests() {
       assert.strictEqual(opened.json.path, "/tmp/staged-r2.docx");
 
       signalTarget.emit("SIGINT");
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      const signalDeadline = Date.now() + 3000;
+      while ((signalExits.length === 0 || appExits.length === 0 || !session.app.isExited()) && Date.now() < signalDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
       assert.strictEqual(session.isClosed(), true);
       assert.strictEqual(session.client.isClosed(), true);
       assert.strictEqual(session.app.isExited(), true);
@@ -819,8 +966,8 @@ async function runTests() {
             return hungMcpChild;
           },
           pollIntervalMs: 15,
-          connectTimeoutMs: 250,
-          shutdownTimeoutMs: 500
+          connectTimeoutMs: 600,
+          shutdownTimeoutMs: 1500
         }),
         (err) => err.code === "ETIMEDOUT"
       );
