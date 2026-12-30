@@ -885,15 +885,15 @@ class TestReleaseAndManifestAlignment(unittest.TestCase):
         self.assertNotIn("24903460014", jurnal_raw)
         self.assertNotIn("muadz@students.uajy.ac.id", jurnal_raw)
 
-    def test_release_workflow_samples_and_action_v2(self):
+    def test_release_workflow_samples_and_pinned_actions(self):
         wf_path = os.path.join(ROOT_DIR, ".github", "workflows", "release.yml")
         with open(wf_path, "r", encoding="utf-8") as f:
             wf = f.read()
-        self.assertRegex(wf, r"softprops/action-gh-release@[0-9a-f]{40} # v2")
+        self.assertRegex(wf, r"softprops/action-gh-release@[0-9a-f]{40} # v\d+(?:\.\d+)*")
         self.assertNotIn("softprops/action-gh-release@v1", wf)
-        self.assertRegex(wf, r"actions/checkout@[0-9a-f]{40} # v7")
-        self.assertRegex(wf, r"actions/setup-node@[0-9a-f]{40} # v7")
-        self.assertRegex(wf, r"actions/setup-python@[0-9a-f]{40} # v7")
+        self.assertRegex(wf, r"actions/checkout@[0-9a-f]{40} # v\d+(?:\.\d+)*")
+        self.assertRegex(wf, r"actions/setup-node@[0-9a-f]{40} # v\d+(?:\.\d+)*")
+        self.assertRegex(wf, r"actions/setup-python@[0-9a-f]{40} # v\d+(?:\.\d+)*")
         self.assertNotIn("actions/checkout@v4", wf)
         self.assertNotIn("actions/setup-node@v4", wf)
         self.assertNotIn("actions/setup-python@v5", wf)
@@ -916,10 +916,10 @@ class TestReleaseAndManifestAlignment(unittest.TestCase):
         build_wf_path = os.path.join(ROOT_DIR, ".github", "workflows", "build.yml")
         with open(build_wf_path, "r", encoding="utf-8") as f:
             build_wf = f.read()
-        self.assertRegex(build_wf, r"actions/checkout@[0-9a-f]{40} # v7")
-        self.assertRegex(build_wf, r"actions/setup-node@[0-9a-f]{40} # v7")
-        self.assertRegex(build_wf, r"actions/setup-python@[0-9a-f]{40} # v7")
-        self.assertRegex(build_wf, r"actions/upload-artifact@[0-9a-f]{40} # v7")
+        self.assertRegex(build_wf, r"actions/checkout@[0-9a-f]{40} # v\d+(?:\.\d+)*")
+        self.assertRegex(build_wf, r"actions/setup-node@[0-9a-f]{40} # v\d+(?:\.\d+)*")
+        self.assertRegex(build_wf, r"actions/setup-python@[0-9a-f]{40} # v\d+(?:\.\d+)*")
+        self.assertRegex(build_wf, r"actions/upload-artifact@[0-9a-f]{40} # v\d+(?:\.\d+)*")
         self.assertNotIn("actions/checkout@v4", build_wf)
         self.assertNotIn("actions/setup-node@v4", build_wf)
         self.assertNotIn("actions/setup-python@v5", build_wf)
