@@ -480,6 +480,7 @@ function createFakeWordcraftEnvironment(config = {}) {
       if (cmd === "review.trackChanges") {
         const target = findDoc(args.doc);
         if (!target) return errResult("no document");
+        if (target.tracking !== Boolean(params.value)) target.undoDepth += 1;
         target.tracking = Boolean(params.value);
         return okResult({ tracking: target.tracking });
       }
