@@ -44,6 +44,22 @@ VERSION_POLICIES = {
         "recommended_label": None,
         "upgrade_hint": "Upgrade Pandoc to 3.7+ via `nyerast setup` or https://pandoc.org/",
     },
+    "wordcraft": {
+        "min_version": (0, 19, 0),
+        "min_label": "0.19.0",
+        "hard_min_version": None,
+        "hard_min_label": None,
+        "recommended_label": None,
+        "upgrade_hint": "Upgrade WordCraft to 0.19.0+ for experimental `nyerast live`: https://getartcraft.com/apps/wordcraft",
+    },
+    "wordcraft-cli": {
+        "min_version": (0, 19, 0),
+        "min_label": "0.19.0",
+        "hard_min_version": None,
+        "hard_min_label": None,
+        "recommended_label": None,
+        "upgrade_hint": "Upgrade WordCraft CLI to 0.19.0+ for experimental `nyerast live`: https://getartcraft.com/apps/wordcraft",
+    },
 }
 
 
@@ -129,7 +145,7 @@ def evaluate_tool_version(cmd, version_str):
             f"Unrecognized version '{version_str}' (minimum {min_label}). {policy['upgrade_hint']}",
         )
 
-    if parsed < policy["hard_min_version"]:
+    if policy.get("hard_min_version") is not None and parsed < policy["hard_min_version"]:
         return (
             "error",
             min_label,
@@ -148,8 +164,18 @@ def evaluate_tool_version(cmd, version_str):
     return "ok", min_label, None
 
 
+def _resolve_optional_binary(cmd, env_var=None):
+    override = os.environ.get(env_var, "").strip() if env_var else ""
+    target = override or cmd
+    if os.path.sep in target or (os.path.altsep and os.path.altsep in target):
+        return target, os.path.isfile(target) and os.access(target, os.X_OK)
+    return target, shutil.which(target) is not None
+
+
 def check_dependencies():
     python_command = os.path.basename(sys.executable)
+    wordcraft_bin, has_wordcraft = _resolve_optional_binary("wordcraft", "WORDCRAFT_BIN")
+    wordcraft_cli_bin, has_wordcraft_cli = _resolve_optional_binary("wordcraft-cli", "WORDCRAFT_CLI_BIN")
     tools = [
         ("pandoc", "Pandoc Document Engine", True),
         ("typst", "Typst Typesetting Engine", True),
@@ -158,12 +184,21 @@ def check_dependencies():
         ("convert", "ImageMagick 6", False),
         ("pdftotext", "Poppler PDF Utils", False),
         ("soffice", "LibreOffice", False),
+        ("wordcraft", "WordCraft (Live Preview)", False),
+        ("wordcraft-cli", "WordCraft CLI (Live)", False),
     ]
 
     results = []
     has_im = False
     for cmd, name, req in tools:
-        found = sys.version_info.major == 3 if name == "Python 3 Runtime" else shutil.which(cmd) is not None
+        if name == "Python 3 Runtime":
+            found = sys.version_info.major == 3
+        elif cmd == "wordcraft":
+            found = has_wordcraft
+        elif cmd == "wordcraft-cli":
+            found = has_wordcraft_cli
+        else:
+            found = shutil.which(cmd) is not None
         if "ImageMagick" in name and found:
             has_im = True
         results.append((cmd, name, req, found))
@@ -399,7 +434,12 @@ def main():
                 min_version = "3.0.0"
                 version_status = "ok"
             elif cmd in VERSION_POLICIES:
-                version = get_tool_version(cmd)
+                probe_cmd = cmd
+                if cmd == "wordcraft":
+                    probe_cmd = os.environ.get("WORDCRAFT_BIN", "").strip() or "wordcraft"
+                elif cmd == "wordcraft-cli":
+                    probe_cmd = os.environ.get("WORDCRAFT_CLI_BIN", "").strip() or "wordcraft-cli"
+                version = get_tool_version(probe_cmd)
                 version_status, min_version, version_message = evaluate_tool_version(cmd, version)
 
         entry = {
@@ -410,6 +450,8 @@ def main():
             "version": version,
             "min_version": min_version,
         }
+        if cmd in ("wordcraft", "wordcraft-cli"):
+            entry["optional_feature"] = "live"
         if version_status is not None:
             entry["version_status"] = version_status
         if version_message is not None:
@@ -423,22 +465,24 @@ def main():
         if not json_mode:
             if found:
                 ver_label = f"{cmd} {version}" if version else cmd
-                if version_status == "error":
+                if version_status == "error" and req:
                     print(f"    {RED}[FAIL]{NC} {name:<24}: Installed ({ver_label}) - {version_message}")
-                elif version_status in ("warn", "unknown"):
+                elif version_status in ("warn", "unknown", "error"):
                     print(f"    {YELLOW}[WARN]{NC} {name:<24}: Installed ({ver_label}) - {version_message}")
                 else:
                     print(f"    {GREEN}[OK]{NC} {name:<26}: Installed ({ver_label})")
             else:
                 if req:
                     print(f"    {RED}[FAIL]{NC} {name:<24}: NOT FOUND (Required)")
+                elif cmd in ("wordcraft", "wordcraft-cli"):
+                    print(f"    {YELLOW}[INFO]{NC} {name:<24}: Not found (Optional, for experimental `nyerast live`)")
                 else:
                     print(f"    {YELLOW}[INFO]{NC} {name:<24}: Not found (Optional)")
         if not found and req:
             errors += 1
-        elif found and version_status == "error":
+        elif found and version_status == "error" and req:
             errors += 1
-        elif found and version_status in ("warn", "unknown"):
+        elif found and version_status in ("warn", "unknown", "error"):
             warnings += 1
 
     guidance_lines = install_guidance(missing_required)
