@@ -31,7 +31,7 @@ def resolve_version():
         if parent == current:
             break
         current = parent
-    return "0.1.2"
+    return "0.1.3"
 
 MAX_DOCX_XML_BYTES = 50 * 1024 * 1024
 
