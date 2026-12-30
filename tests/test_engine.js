@@ -1394,10 +1394,18 @@ async function runTests() {
     assert.strictEqual(runCli(["build", "--output", "x.docx"]).status, 1);
 
     const resolveBaseDir = path.join(tmpRoot, "resolve-docx-out");
-    fs.mkdirSync(resolveBaseDir, { recursive: true });
+    fs.mkdirSync(path.join(resolveBaseDir, "chapters"), { recursive: true });
+    fs.mkdirSync(path.join(resolveBaseDir, "images"), { recursive: true });
+    fs.writeFileSync(path.join(resolveBaseDir, "chapters", "01-intro.md"), "# Keep me\n", "utf8");
+    fs.writeFileSync(path.join(resolveBaseDir, "metadata.yml"), "title: Keep\n", "utf8");
+    fs.writeFileSync(path.join(resolveBaseDir, "reference.docx"), "ref-template", "utf8");
     assert.strictEqual(
       buildMod.resolveDocxOutputPath(resolveBaseDir, "Document", { outputPath: "sub/staged.docx", cwd: resolveBaseDir }),
       path.join(resolveBaseDir, "sub", "staged.docx")
+    );
+    assert.strictEqual(
+      buildMod.resolveDocxOutputPath(resolveBaseDir, "Document", { outputPath: "Document.docx", cwd: resolveBaseDir }),
+      path.join(resolveBaseDir, "Document.docx")
     );
     assert.throws(
       () => buildMod.resolveDocxOutputPath(resolveBaseDir, "Document", { outputPath: "a.docx", outputDir: resolveBaseDir }),
@@ -1406,6 +1414,41 @@ async function runTests() {
     assert.throws(() => buildMod.resolveDocxOutputPath(resolveBaseDir, "Document", { outputPath: "" }), /Invalid outputPath/);
     assert.throws(() => buildMod.resolveDocxOutputPath(resolveBaseDir, "Document", { outputPath: "sub/" }), /not a directory/);
     assert.throws(() => buildMod.resolveDocxOutputPath(resolveBaseDir, "Document", { outputPath: resolveBaseDir }), /not a directory/);
+    for (const dangerousOut of [
+      "chapters/01-intro.md",
+      "chapters/overwrite.docx",
+      "cover.md",
+      "NOTES.MD",
+      path.join(tmpRoot, "external-notes.markdown"),
+      "metadata.yml",
+      "references.bib",
+      "template.typ",
+      "docx.lua",
+      "apa.csl",
+      "reference.docx",
+      "presets/custom.docx",
+      "images/diagram.docx"
+    ]) {
+      assert.throws(
+        () => buildMod.resolveDocxOutputPath(resolveBaseDir, "Document", { outputPath: dangerousOut, cwd: resolveBaseDir }),
+        /Refusing to (?:overwrite|write output inside)/,
+        "outputPath must refuse protected source target: " + dangerousOut
+      );
+    }
+    const chaptersLink = path.join(tmpRoot, "chapters-alias");
+    if (trySymlink(path.join(resolveBaseDir, "chapters"), chaptersLink)) {
+      assert.throws(
+        () => buildMod.resolveDocxOutputPath(resolveBaseDir, "Document", { outputPath: path.join(chaptersLink, "sneak.docx") }),
+        /Refusing to write output inside/
+      );
+    }
+    const cliRefuseMd = runCli(["docx", resolveBaseDir, "--output", path.join(resolveBaseDir, "chapters", "01-intro.md")]);
+    assert.strictEqual(cliRefuseMd.status, 1, "CLI --output targeting Markdown chapter must fail");
+    assert.strictEqual(
+      fs.readFileSync(path.join(resolveBaseDir, "chapters", "01-intro.md"), "utf8"),
+      "# Keep me\n",
+      "Markdown source file must remain intact after refused --output"
+    );
     const symDest = path.join(resolveBaseDir, "link.docx");
     const symTarget = path.join(resolveBaseDir, "real.docx");
     fs.writeFileSync(symTarget, "keep", "utf8");
@@ -1413,26 +1456,134 @@ async function runTests() {
       assert.throws(() => buildMod.resolveDocxOutputPath(resolveBaseDir, "Document", { outputPath: symDest }), /symbolic link/i);
     }
 
+    const commitSrc = path.join(resolveBaseDir, "staged-src.docx");
+    const commitDest = path.join(resolveBaseDir, "committed.docx");
+    fs.writeFileSync(commitSrc, "docx-bytes-v1", "utf8");
+    let syncAttempts = 0;
+    const syncSleeps = [];
+    buildMod.commitOutputFile(commitSrc, commitDest, {
+      maxAttempts: 5,
+      retryDelayMs: 10,
+      sleepFn: (ms) => syncSleeps.push(ms),
+      renameFn: (from, to) => {
+        syncAttempts += 1;
+        if (syncAttempts === 1) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+        if (syncAttempts === 2) throw Object.assign(new Error("perm"), { code: "EPERM" });
+        if (syncAttempts === 3) throw Object.assign(new Error("access"), { code: "EACCES" });
+        fs.renameSync(from, to);
+      }
+    });
+    assert.strictEqual(syncAttempts, 4);
+    assert.deepStrictEqual(syncSleeps, [10, 20, 30]);
+    assert.strictEqual(fs.readFileSync(commitDest, "utf8"), "docx-bytes-v1");
+    assert.strictEqual(fs.readdirSync(resolveBaseDir).some((f) => f.startsWith(".nyerast-stage-")), false);
+
+    let nonRetryAttempts = 0;
+    assert.throws(
+      () => buildMod.commitOutputFile(commitSrc, commitDest, {
+        maxAttempts: 5,
+        sleepFn: () => { throw new Error("should not sleep"); },
+        renameFn: () => {
+          nonRetryAttempts += 1;
+          throw Object.assign(new Error("cross-device"), { code: "EXDEV" });
+        }
+      }),
+      (err) => err.code === "EXDEV"
+    );
+    assert.strictEqual(nonRetryAttempts, 1);
+    assert.strictEqual(fs.readdirSync(resolveBaseDir).some((f) => f.startsWith(".nyerast-stage-")), false);
+
+    let exhaustedAttempts = 0;
+    assert.throws(
+      () => buildMod.commitOutputFile(commitSrc, commitDest, {
+        maxAttempts: 3,
+        retryDelayMs: 5,
+        sleepFn: () => {},
+        renameFn: () => {
+          exhaustedAttempts += 1;
+          throw Object.assign(new Error("locked"), { code: "EPERM" });
+        }
+      }),
+      (err) => err.code === "EPERM"
+    );
+    assert.strictEqual(exhaustedAttempts, 3);
+    assert.strictEqual(fs.readdirSync(resolveBaseDir).some((f) => f.startsWith(".nyerast-stage-")), false);
+
+    let asyncAttempts = 0;
+    const asyncSleeps = [];
+    await buildMod.commitOutputFileAsync(commitSrc, commitDest, {
+      maxAttempts: 4,
+      retryDelayMs: 5,
+      sleepFn: async (ms) => { asyncSleeps.push(ms); },
+      renameFn: (from, to) => {
+        asyncAttempts += 1;
+        if (asyncAttempts <= 2) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+        fs.renameSync(from, to);
+      }
+    });
+    assert.strictEqual(asyncAttempts, 3);
+    assert.deepStrictEqual(asyncSleeps, [5, 10]);
+
     const staging = buildMod.createDocxStaging({ rootDir: tmpRoot, stem: "Thesis" });
     try {
       assert.strictEqual(staging.currentPath(), null);
+      assert.strictEqual(staging.activePath(), null);
       assert.strictEqual(staging.revision(), 0);
-      const r1 = staging.nextPath();
-      const r2 = staging.nextPath();
-      const r3 = staging.nextPath();
+      const r1 = staging.allocate();
       assert.strictEqual(path.basename(r1), "Thesis-r1.docx");
-      assert.strictEqual(path.basename(r2), "Thesis-r2.docx");
-      assert.strictEqual(path.basename(r3), "Thesis-r3.docx");
-      assert.strictEqual(staging.currentPath(), r3);
-      assert.strictEqual(staging.revision(), 3);
+      assert.strictEqual(staging.currentPath(), null, "allocate must not register revision before commit");
+      assert.strictEqual(staging.revision(), 0);
+      assert.throws(() => staging.commit(r1), /missing staging file/);
+      assert.throws(() => staging.pin(r1), /uncommitted staging path/);
       fs.writeFileSync(r1, "v1", "utf8");
-      fs.writeFileSync(r2, "v2", "utf8");
-      fs.writeFileSync(r3, "v3", "utf8");
-      const pruned = staging.prune(1);
-      assert.deepStrictEqual(pruned, [r1, r2]);
+      staging.commit(r1);
+      assert.strictEqual(staging.currentPath(), r1);
+      assert.strictEqual(staging.revision(), 1);
+      staging.pin(r1);
+      assert.strictEqual(staging.activePath(), r1);
+
+      const failed1 = staging.allocate();
+      fs.writeFileSync(failed1, "partial-corrupt", "utf8");
+      const failed2 = staging.allocate();
+      assert.strictEqual(staging.currentPath(), r1, "uncommitted failed builds must not corrupt currentPath");
+      assert.strictEqual(staging.revision(), 1, "uncommitted failed builds must not corrupt revision");
+      assert.deepStrictEqual(staging.prune(1), [], "prune must not delete last valid revision because of failed allocations");
+      assert.strictEqual(fs.existsSync(r1), true);
+      assert.strictEqual(staging.discard(failed1), true);
+      assert.strictEqual(fs.existsSync(failed1), false, "discard must remove partial failed file");
+      assert.strictEqual(staging.discard(failed2), true);
+      assert.strictEqual(staging.discard(r1), false, "discard must never delete committed revision");
+      assert.strictEqual(fs.existsSync(r1), true);
+
+      const r4 = staging.allocate();
+      fs.writeFileSync(r4, "v4", "utf8");
+      staging.commit(r4);
+      const r5 = staging.allocate();
+      fs.writeFileSync(r5, "v5", "utf8");
+      staging.commit(r5);
+      const r6 = staging.allocate();
+      fs.writeFileSync(r6, "v6", "utf8");
+      staging.commit(r6);
+      assert.strictEqual(staging.currentPath(), r6);
+      assert.strictEqual(staging.revision(), 6);
+      const prunedWithPin = staging.prune(1);
+      assert.deepStrictEqual(prunedWithPin, [r4, r5], "prune must skip pinned open revision r1 and delete unpinned middle revisions");
+      assert.strictEqual(fs.existsSync(r1), true, "pinned/open revision r1 must survive prune(1)");
+      assert.strictEqual(fs.existsSync(r6), true);
+      assert.deepStrictEqual(staging.prune(0), [r6], "prune(0) must still protect pinned revision r1");
+      assert.strictEqual(fs.existsSync(r1), true, "pinned/open revision r1 must survive prune(0)");
+
+      const r7 = staging.allocate();
+      fs.writeFileSync(r7, "v7", "utf8");
+      staging.commit(r7);
+      staging.pin(r7);
+      assert.strictEqual(staging.activePath(), r7);
+      assert.deepStrictEqual(staging.prune(1), [r1], "previously pinned r1 can be pruned once active pin moves to r7");
       assert.strictEqual(fs.existsSync(r1), false);
-      assert.strictEqual(fs.existsSync(r2), false);
-      assert.strictEqual(fs.existsSync(r3), true);
+      assert.strictEqual(fs.existsSync(r7), true);
+      staging.unpin(r7);
+      assert.strictEqual(staging.activePath(), null);
+      assert.throws(() => staging.commit(path.join(staging.dir, "untracked.docx")), /untracked staging path/);
     } finally {
       staging.cleanup();
     }
@@ -1443,24 +1594,29 @@ async function runTests() {
       initMod.initProject({ targetDir: liveSrcDir, preset: "standard", silent: true });
       const liveStaging = buildMod.createDocxStaging({ rootDir: tmpRoot, stem: "LiveDoc" });
       try {
-        const stagePath1 = liveStaging.nextPath();
+        const stagePath1 = liveStaging.allocate();
         const syncRes = buildMod.buildDocx(liveSrcDir, {
           outputPath: stagePath1,
           skipPageNumbers: true,
           silent: true
         });
+        liveStaging.commit(stagePath1);
+        liveStaging.pin(stagePath1);
         assert.strictEqual(syncRes.outputPath, stagePath1);
         assert.strictEqual(fs.existsSync(stagePath1), true, "buildDocx must write to caller-provided staging path");
         assert.ok(fs.statSync(stagePath1).size > 5000);
         assert.strictEqual(fs.existsSync(path.join(liveSrcDir, "Document.docx")), false, "staged build must not write to workspace");
         assert.strictEqual(fs.existsSync(path.join(liveSrcDir, "Document.pdf")), false, "DOCX-only build must not emit PDF");
 
-        const stagePath2 = liveStaging.nextPath();
+        const stagePath2 = liveStaging.allocate();
         const asyncRes = await buildMod.buildDocxAsync(liveSrcDir, {
           outputPath: stagePath2,
           skipPageNumbers: true
         });
+        liveStaging.commit(stagePath2);
         assert.strictEqual(asyncRes.outputPath, stagePath2);
+        assert.strictEqual(liveStaging.currentPath(), stagePath2);
+        assert.strictEqual(liveStaging.activePath(), stagePath1);
         assert.strictEqual(fs.existsSync(stagePath2), true, "buildDocxAsync must write to caller-provided staging path");
         assert.ok(fs.statSync(stagePath2).size > 5000);
         assert.strictEqual(
