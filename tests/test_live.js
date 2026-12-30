@@ -2763,6 +2763,106 @@ async function runTests() {
       await session2.close();
     });
 
+
+    await check("session lock refuses a second session and recovers stale locks", async () => {
+      const lockFile = path.join(tmpDir, "lock-test", "live-session.lock");
+      const first = live.acquireSessionLock({ sessionLockFile: lockFile, pid: 424242, isProcessAliveFn: () => true });
+      const held = JSON.parse(fs.readFileSync(lockFile, "utf8"));
+      assert.strictEqual(held.pid, 424242);
+      assert.ok(typeof held.startedAt === "string" && held.startedAt.length > 0, "lock carries a timestamp");
+      assert.throws(
+        () => live.acquireSessionLock({ sessionLockFile: lockFile, pid: 424243, isProcessAliveFn: () => true }),
+        (err) => err.code === "LIVE_ALREADY_RUNNING" && /No second window was opened/.test(err.message),
+        "a live owner refuses the second session cleanly"
+      );
+      // A lock whose owner is gone is recovered, not a permanent refusal.
+      const recovered = live.acquireSessionLock({ sessionLockFile: lockFile, pid: 424244, isProcessAliveFn: () => false });
+      assert.strictEqual(JSON.parse(fs.readFileSync(lockFile, "utf8")).pid, 424244);
+      // The displaced owner's release must not remove the new lock.
+      first.release();
+      assert.strictEqual(fs.existsSync(lockFile), true, "stale owner release keeps the recovered lock");
+      recovered.release();
+      assert.strictEqual(fs.existsSync(lockFile), false, "owner release removes the lock");
+      recovered.release();
+      // Aged corrupt lock content is treated as stale and recovered.
+      fs.writeFileSync(lockFile, "not json", "utf8");
+      const aged = new Date(Date.now() - 60000);
+      fs.utimesSync(lockFile, aged, aged);
+      const afterCorrupt = live.acquireSessionLock({ sessionLockFile: lockFile, pid: 424245, isProcessAliveFn: () => true });
+      assert.strictEqual(JSON.parse(fs.readFileSync(lockFile, "utf8")).pid, 424245);
+      afterCorrupt.release();
+
+      // Two concurrent sessions: the second is refused before it can open
+      // a window, and the first session keeps working untouched.
+      const projDir = makeProjectFixture(tmpDir, "proj-lock-concurrent");
+      const env = createFakeWordcraftEnvironment();
+      let blocks = [paraXml("Lock holder.")];
+      const sessionOpts = (stateName) => ({
+        targetArg: projDir,
+        stagingRootDir: path.join(tmpDir, "staging-lock-concurrent"),
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, stateName),
+        sessionLockFile: path.join(tmpDir, "concurrent.lock"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes(blocks)); },
+        startWordcraftSessionFn: env.startWordcraftSessionFn,
+        log: () => {},
+        warn: () => {}
+      });
+      const session = await live.startLiveSession(sessionOpts("lock-concurrent-state.json"));
+      const docsBefore = env.docs.length;
+      await assert.rejects(
+        () => live.startLiveSession(sessionOpts("lock-concurrent-state2.json")),
+        (err) => err.code === "LIVE_ALREADY_RUNNING",
+        "second concurrent session must be refused by the lock"
+      );
+      assert.strictEqual(env.docs.length, docsBefore, "refused session opened no document");
+      blocks = [paraXml("Lock holder updated.")];
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "patch",
+        "first session still patches after the refusal");
+      await session.close();
+      assert.strictEqual(fs.existsSync(path.join(tmpDir, "concurrent.lock")), false,
+        "close releases the session lock");
+    });
+
+
+    await check("session lock races: fresh unreadable lock is not stolen, previous boot is stale", async () => {
+      const lockFile = path.join(tmpDir, "lock-race", "live-session.lock");
+      fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+      // A brand-new unreadable lock may be a session still starting:
+      // it must be refused after the grace retries, never claimed.
+      fs.writeFileSync(lockFile, "", "utf8");
+      assert.throws(
+        () => live.acquireSessionLock({ sessionLockFile: lockFile, pid: 424250, isProcessAliveFn: () => true }),
+        (err) => err.code === "LIVE_ALREADY_RUNNING",
+        "fresh unreadable lock is not stolen"
+      );
+      assert.strictEqual(fs.existsSync(lockFile), true, "fresh lock left in place");
+      // The same lock, aged, is stale and recovered.
+      const old = new Date(Date.now() - 60000);
+      fs.utimesSync(lockFile, old, old);
+      const recovered = live.acquireSessionLock({ sessionLockFile: lockFile, pid: 424251, isProcessAliveFn: () => true });
+      assert.strictEqual(JSON.parse(fs.readFileSync(lockFile, "utf8")).pid, 424251);
+      assert.strictEqual(recovered.verify(), true);
+      recovered.release();
+      // A lock from before the last boot is stale even if its PID was
+      // reused by a live process.
+      fs.writeFileSync(lockFile, JSON.stringify({
+        pid: 424252,
+        startedAt: new Date(Date.now() - 365 * 24 * 3600 * 1000).toISOString(),
+        nonce: "oldboot"
+      }), "utf8");
+      const afterBoot = live.acquireSessionLock({ sessionLockFile: lockFile, pid: 424253, isProcessAliveFn: () => true });
+      assert.strictEqual(JSON.parse(fs.readFileSync(lockFile, "utf8")).pid, 424253);
+      afterBoot.release();
+      assert.strictEqual(live.isProcessAlive(process.pid), true);
+      assert.strictEqual(live.isProcessAlive(0), false);
+      assert.strictEqual(live.isProcessAlive(-1), false);
+    });
+
     console.log("\nAll " + passed + " live preview tests passed!");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
