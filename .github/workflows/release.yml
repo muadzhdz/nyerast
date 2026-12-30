@@ -27,6 +27,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Preset validation failed: $LASTEXITCODE" }
           node tests/test_engine.js
           if ($LASTEXITCODE -ne 0) { throw "Node engine tests failed: $LASTEXITCODE" }
+          node tests/test_docx_diff.js
+          if ($LASTEXITCODE -ne 0) { throw "OOXML diff tests failed: $LASTEXITCODE" }
+          node tests/test_wordcraft.js
+          if ($LASTEXITCODE -ne 0) { throw "WordCraft client tests failed: $LASTEXITCODE" }
           python scripts/test_scripts.py
           if ($LASTEXITCODE -ne 0) { throw "Python tests failed: $LASTEXITCODE" }
           node tests/test_mcp.js
@@ -64,6 +68,8 @@ jobs:
         run: |
           ./tests/test.sh
           node tests/test_engine.js
+          node tests/test_docx_diff.js
+          node tests/test_wordcraft.js
           python3 scripts/test_scripts.py
           node tests/test_mcp.js
           ./examples/build_examples.sh
@@ -79,7 +85,7 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
       - name: Run full suite in the flake environment
-        run: nix develop --command bash -lc './tests/test.sh && node tests/test_engine.js && node tests/test_mcp.js && ./examples/build_examples.sh'
+        run: nix develop --command bash -lc './tests/test.sh && node tests/test_engine.js && node tests/test_docx_diff.js && node tests/test_wordcraft.js && node tests/test_mcp.js && ./examples/build_examples.sh'
 
   release:
     runs-on: ubuntu-latest
@@ -111,7 +117,7 @@ jobs:
           rm -rf /tmp/pandoc.deb /tmp/typst.tar.xz /tmp/typst-x86_64-unknown-linux-musl
 
       - name: Run Test Suite
-        run: ./tests/test.sh && node tests/test_engine.js && python3 scripts/test_scripts.py
+        run: ./tests/test.sh && node tests/test_engine.js && node tests/test_docx_diff.js && node tests/test_wordcraft.js && python3 scripts/test_scripts.py
 
       - name: Build Release Sample Documents (EN + ID)
         run: |
