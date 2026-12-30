@@ -1,0 +1,449 @@
+"use strict";
+
+const assert = require("assert");
+const zlib = require("zlib");
+
+const diff = require("../lib/docx-diff");
+
+let passed = 0;
+
+function check(name, fn) {
+  fn();
+  passed++;
+  console.log("  ✔ " + name);
+}
+
+function makeZip(entries) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const data = Buffer.isBuffer(entry.content) ? entry.content : Buffer.from(entry.content, "utf8");
+    const method = entry.method === undefined ? 8 : entry.method;
+    const compressed = method === 8 ? zlib.deflateRawSync(data) : data;
+    const crc = entry.crc === undefined ? diff.crc32(data) : entry.crc;
+    const size = entry.size === undefined ? data.length : entry.size;
+    const flags = entry.flags || 0;
+    const name = Buffer.from(entry.name, "utf8");
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(flags, 6);
+    local.writeUInt16LE(method, 8);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(compressed.length, 18);
+    local.writeUInt32LE(size, 22);
+    local.writeUInt16LE(name.length, 26);
+    locals.push(local, name, compressed);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(flags, 8);
+    central.writeUInt16LE(method, 10);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(entry.compressedSize === undefined ? compressed.length : entry.compressedSize, 20);
+    central.writeUInt32LE(size, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE(entry.localOffset === undefined ? offset : entry.localOffset, 42);
+    centrals.push(central, name);
+    offset += 30 + name.length + compressed.length;
+  }
+  const directory = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, directory, end]);
+}
+
+const NAMESPACES = [
+  "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"",
+  "xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"",
+  "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\""
+].join(" ");
+const SECT = "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/></w:sectPr>";
+const STYLES = "<?xml version=\"1.0\"?><w:styles " + NAMESPACES + "><w:style w:styleId=\"Normal\"/></w:styles>";
+const CORE = "<?xml version=\"1.0\"?><cp:coreProperties><dcterms:modified>2026-12-30T00:00:00Z</dcterms:modified></cp:coreProperties>";
+
+function esc(text) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function run(text, rPr) {
+  return "<w:r>" + (rPr ? "<w:rPr>" + rPr + "</w:rPr>" : "") + "<w:t xml:space=\"preserve\">" + esc(text) + "</w:t></w:r>";
+}
+
+function para(content, style) {
+  const runs = Array.isArray(content) ? content.join("") : run(content);
+  return "<w:p>" + (style ? "<w:pPr><w:pStyle w:val=\"" + style + "\"/></w:pPr>" : "") + runs + "</w:p>";
+}
+
+function documentXml(blocks) {
+  return "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document " + NAMESPACES + "><w:body>" +
+    blocks.join("") + SECT + "</w:body></w:document>";
+}
+
+function docx(blocks, parts = {}) {
+  return makeZip([
+    { name: "[Content_Types].xml", content: "<Types/>" },
+    { name: "word/document.xml", content: documentXml(blocks) },
+    { name: "word/styles.xml", content: parts.styles || STYLES },
+    { name: "docProps/core.xml", content: parts.core || CORE }
+  ]);
+}
+
+const TABLE = "<w:tbl><w:tr><w:tc>" + para("Cell A") + "</w:tc></w:tr></w:tbl>";
+const BASE = [
+  para("Introduction", "Heading1"),
+  para("Markdown stays the single source of truth for every chapter."),
+  para("Citations are rebuilt by Pandoc on each save."),
+  para("WordCraft shows the result live.")
+];
+
+function codes(result) {
+  return result.reasons.map((reason) => reason.code);
+}
+
+function runTests() {
+  console.log("Running Nyerast OOXML diff test suite...");
+
+  check("crc32 matches the standard check value", () => {
+    assert.strictEqual(diff.crc32(Buffer.from("123456789")), 0xcbf43926);
+    assert.strictEqual(diff.crc32(Buffer.alloc(0)), 0);
+  });
+
+  check("ZIP reader inflates deflated and stored entries", () => {
+    const zip = diff.openZip(makeZip([
+      { name: "b.txt", content: "stored text", method: 0 },
+      { name: "a.xml", content: "<a>" + "x".repeat(5000) + "</a>" }
+    ]));
+    assert.deepStrictEqual(zip.names(), ["a.xml", "b.txt"]);
+    assert.strictEqual(zip.read("b.txt").toString(), "stored text");
+    assert.strictEqual(zip.read("a.xml").length, 5007);
+    assert.strictEqual(zip.read("missing.xml"), null);
+  });
+
+  check("ZIP reader rejects corrupt, unsupported, and oversized archives", () => {
+    assert.throws(() => diff.openZip("not a buffer"), /Expected a Buffer/);
+    assert.throws(() => diff.openZip(Buffer.from("PK")), /too small/);
+    assert.throws(() => diff.openZip(Buffer.alloc(100)), /end of central directory/);
+    const stored = makeZip([{ name: "a.txt", content: "hello", method: 0 }]);
+    stored[30 + 5] ^= 0xff;
+    assert.throws(() => diff.openZip(stored).read("a.txt"), /checksum mismatch/);
+    assert.throws(() => diff.openZip(makeZip([{ name: "a.txt", content: "x", flags: 1 }])).read("a.txt"), /encrypted/);
+    assert.throws(() => diff.openZip(makeZip([{ name: "a.txt", content: "x", method: 12 }])).read("a.txt"), /compression method 12/);
+    assert.throws(() => diff.openZip(makeZip([{ name: "a.txt", content: "x", size: 0xffffffff }])), /ZIP64/);
+    assert.throws(() => diff.openZip(makeZip([{ name: "a", content: "1" }, { name: "a", content: "2" }])), /duplicate/);
+    assert.throws(() => diff.openZip(makeZip([{ name: "a.txt", content: "x", localOffset: 9999 }])).read("a.txt"), /local header/);
+    assert.throws(() => diff.openZip(makeZip([{ name: "a.txt", content: "x".repeat(1000), size: 10 }])).read("a.txt"), /could not inflate/);
+    const truncated = makeZip([{ name: "a.txt", content: "hello", method: 0, compressedSize: 500 }]);
+    assert.throws(() => diff.openZip(truncated).read("a.txt"), /truncated/);
+  });
+
+  check("ZIP reader handles archive comments and rejects multi-disk archives", () => {
+    const baseZip = makeZip([{ name: "a.txt", content: "hello", method: 0 }]);
+    const comment = Buffer.from("trailing archive comment PK\x05\x06 noise", "latin1");
+    const withComment = Buffer.concat([baseZip, comment]);
+    withComment.writeUInt16LE(comment.length, baseZip.length - 2);
+    assert.strictEqual(diff.openZip(withComment).read("a.txt").toString(), "hello");
+
+    const multiDisk = Buffer.from(baseZip);
+    multiDisk.writeUInt16LE(1, multiDisk.length - 18);
+    assert.throws(() => diff.openZip(multiDisk), /multi-disk/);
+  });
+
+  check("XML parser decodes entities, CDATA, BOM, and attributes", () => {
+    const root = diff.parseXml("\uFEFF<?xml version=\"1.0\"?><!-- c --><a x='1' y=\"&lt;2&gt;\"><b/>t &amp; &#65;&#x42;<![CDATA[<raw>]]></a>");
+    const a = root.children[0];
+    assert.strictEqual(a.name, "a");
+    assert.deepStrictEqual(a.attrs, { x: "1", y: "<2>" });
+    assert.strictEqual(a.children[0].name, "b");
+    assert.strictEqual(a.children.slice(1).map((n) => n.text).join(""), "t & AB<raw>");
+  });
+
+  check("XML parser rejects DTDs and malformed markup", () => {
+    assert.throws(() => diff.parseXml("<!DOCTYPE x [<!ENTITY a \"b\">]><x/>"), /DTD/);
+    assert.throws(() => diff.parseXml("<a><b></a>"), /unexpected closing tag/);
+    assert.throws(() => diff.parseXml("<a>"), /unclosed element/);
+    assert.throws(() => diff.parseXml("</a>"), /unexpected closing tag/);
+    assert.throws(() => diff.parseXml("<a x=\"1>"), /unterminated tag/);
+    assert.throws(() => diff.parseXml("<a><!-- open</a>"), /unterminated comment/);
+  });
+
+  check("document parser classifies blocks, runs, features, and text", () => {
+    const parsed = diff.parseDocumentXml(documentXml([
+      para([run("Bold", "<w:b/><w:bCs/>"), "<w:r><w:tab/></w:r>", run("italic", "<w:i/>"), "<w:r><w:br/></w:r>", run("end")], "BodyText"),
+      TABLE,
+      "<w:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></w:p>",
+      "<w:p><w:hyperlink w:anchor=\"ref-a\">" + run("Link", "<w:rStyle w:val=\"Hyperlink\"/>") + "</w:hyperlink></w:p>",
+      "<w:p>" + run("colored", "<w:color w:val=\"FF0000\"/>") + "</w:p>"
+    ]));
+    const [p0, table, math, link, colored, sect] = parsed.blocks;
+    assert.strictEqual(parsed.blocks.length, 6);
+    assert.strictEqual(p0.kind, "paragraph");
+    assert.strictEqual(p0.style, "BodyText");
+    assert.strictEqual(p0.text, "Bold\titalic\nend");
+    assert.deepStrictEqual(p0.runs.map((r) => r.format), [{ bold: true }, {}, { italic: true }, {}, {}]);
+    assert.ok(p0.runs.every((r) => r.simple));
+    assert.strictEqual(table.kind, "table");
+    assert.deepStrictEqual(table.features, ["table"]);
+    assert.strictEqual(table.text, "Cell A");
+    assert.deepStrictEqual(math.features, ["math"]);
+    assert.deepStrictEqual(link.features, ["hyperlink"]);
+    assert.strictEqual(link.runs[0].inHyperlink, true);
+    assert.strictEqual(link.runs[0].format.style, "Hyperlink");
+    assert.strictEqual(colored.runs[0].simple, false);
+    assert.strictEqual(sect.kind, "section");
+    assert.strictEqual(parsed.fullText.split("\n")[0], "Bold\titalic");
+  });
+
+  check("document parser rejects documents without a w:document body", () => {
+    assert.throws(() => diff.parseDocumentXml("<x/>"), /w:document root/);
+    assert.throws(() => diff.parseDocumentXml("<w:document " + NAMESPACES + "/>"), /no w:body/);
+    assert.throws(() => diff.loadDocx(makeZip([{ name: "word/styles.xml", content: STYLES }])), /document\.xml is missing/);
+  });
+
+  check("fingerprint is stable and ignores volatile data", () => {
+    const a = diff.fingerprintDocx(docx(BASE));
+    assert.strictEqual(diff.fingerprintDocx(docx(BASE)), a);
+    assert.match(a, /^[0-9a-f]{64}$/);
+    assert.strictEqual(diff.fingerprintDocx(docx(BASE, { core: CORE.replace("2026", "2027") })), a, "docProps/core.xml must be ignored");
+    const rsid = BASE.map((block) => block.replace("<w:p>", "<w:p w:rsidR=\"00AB12CD\">"));
+    assert.strictEqual(diff.fingerprintDocx(docx(rsid)), a, "w:rsid attributes must be ignored");
+    const withBookmark = (id) => [para("Heading", "Heading1").replace("<w:r>", "<w:bookmarkStart w:id=\"" + id + "\" w:name=\"heading\"/><w:r>")];
+    assert.strictEqual(diff.fingerprintDocx(docx(withBookmark(1))), diff.fingerprintDocx(docx(withBookmark(7))), "bookmark ids must be ignored");
+    const swapped = [para("A").replace("<w:t xml:space=\"preserve\">", "<w:t xml:space=\"preserve\" w:x=\"1\">")];
+    const reordered = [para("A").replace("<w:t xml:space=\"preserve\">", "<w:t w:x=\"1\" xml:space=\"preserve\">")];
+    assert.strictEqual(diff.fingerprintDocx(docx(swapped)), diff.fingerprintDocx(docx(reordered)), "attribute order must not matter");
+    assert.notStrictEqual(diff.fingerprintDocx(docx(BASE, { styles: STYLES.replace("Normal", "Body") })), a, "styles.xml must count");
+    assert.notStrictEqual(diff.fingerprintDocx(docx(BASE.slice(0, 3))), a);
+  });
+
+  check("diffSequences produces a minimal edit script", () => {
+    const ops = diff.diffSequences(["a", "b", "c", "d"], ["a", "x", "c", "d", "e"]);
+    assert.deepStrictEqual(ops.map((op) => op.type), ["equal", "delete", "insert", "equal", "equal", "insert"]);
+    assert.deepStrictEqual(diff.diffSequences([], []), []);
+    assert.deepStrictEqual(diff.diffSequences(["a"], []).map((op) => op.type), ["delete"]);
+  });
+
+  check("identical documents need no action", () => {
+    const result = diff.diffDocx(docx(BASE), docx(BASE));
+    assert.strictEqual(result.action, "none");
+    assert.deepStrictEqual(result.patches, []);
+    assert.strictEqual(result.stats.unchanged, 5);
+  });
+
+  check("fingerprint guard forces reload when the viewer is out of sync", () => {
+    const prev = docx(BASE);
+    const fingerprint = diff.fingerprintDocx(prev);
+    assert.strictEqual(diff.diffDocx(prev, prev, { expectedFingerprint: fingerprint }).action, "none");
+    const stale = diff.diffDocx(prev, prev, { expectedFingerprint: "0".repeat(64) });
+    assert.strictEqual(stale.action, "reload");
+    assert.deepStrictEqual(codes(stale), ["fingerprint-mismatch"]);
+    const edited = BASE.slice();
+    edited[3] = para("WordCraft shows the result instantly.");
+    assert.deepStrictEqual(codes(diff.diffDocx(prev, docx(edited), { expectedFingerprint: "bad" })), ["fingerprint-mismatch"]);
+    assert.throws(() => diff.diffDocx(prev, prev, { expectedFingerprint: 42 }), /expectedFingerprint must be a string/);
+  });
+
+  check("single word edit becomes a granular text replacement", () => {
+    const next = BASE.slice();
+    next[3] = para("WordCraft shows the result instantly.");
+    const result = diff.diffDocx(docx(BASE), docx(next));
+    assert.strictEqual(result.action, "patch");
+    assert.deepStrictEqual(result.patches, [{
+      type: "replaceText", prevIndex: 3, nextIndex: 3, runIndex: 0, find: "live.", replace: "instantly."
+    }]);
+    assert.deepStrictEqual(result.stats, { prevBlocks: 5, nextBlocks: 5, unchanged: 4, inserted: 0, deleted: 0, modified: 1 });
+  });
+
+  check("ambiguous replacement widens context until it is unique", () => {
+    const prev = [para("the cat sat"), para("the cat ran")];
+    const next = [para("the dog sat"), para("the cat ran")];
+    const result = diff.diffDocx(docx(prev), docx(next));
+    assert.strictEqual(result.action, "patch");
+    assert.strictEqual(result.patches[0].find, "the cat sat");
+    assert.strictEqual(result.patches[0].replace, "the dog sat");
+  });
+
+  check("plain paragraph insert and delete become granular patches", () => {
+    const inserted = BASE.slice(0, 3).concat([para("A brand new paragraph appears.", "BodyText"), BASE[3]]);
+    const insertResult = diff.diffDocx(docx(BASE), docx(inserted));
+    assert.strictEqual(insertResult.action, "patch");
+    assert.deepStrictEqual(insertResult.patches, [{
+      type: "insertParagraph",
+      nextIndex: 3,
+      after: "Citations are rebuilt by Pandoc on each save.",
+      style: "BodyText",
+      runs: [{ text: "A brand new paragraph appears." }]
+    }]);
+    const removed = [BASE[0], BASE[1], BASE[3]];
+    const deleteResult = diff.diffDocx(docx(BASE), docx(removed));
+    assert.strictEqual(deleteResult.action, "patch");
+    assert.deepStrictEqual(deleteResult.patches, [{ type: "deleteParagraph", prevIndex: 2, find: "Citations are rebuilt by Pandoc on each save." }]);
+  });
+
+  check("formatting change replaces the paragraph with formatted runs", () => {
+    const next = BASE.slice();
+    next[1] = para([run("Markdown stays the "), run("single source of truth", "<w:b/>"), run(" for every chapter.")]);
+    const result = diff.diffDocx(docx(BASE), docx(next));
+    assert.strictEqual(result.action, "patch");
+    assert.strictEqual(result.patches[0].type, "replaceParagraph");
+    assert.strictEqual(result.patches[0].find, "Markdown stays the single source of truth for every chapter.");
+    assert.deepStrictEqual(result.patches[0].runs, [
+      { text: "Markdown stays the " },
+      { text: "single source of truth", bold: true },
+      { text: " for every chapter." }
+    ]);
+  });
+
+  check("unchanged complex blocks do not block granular patches", () => {
+    const prev = BASE.concat([TABLE, "<w:p><m:oMath><m:r><m:t>E=mc^2</m:t></m:r></m:oMath></w:p>"]);
+    const next = prev.slice();
+    next[3] = para("WordCraft shows the result instantly.");
+    assert.strictEqual(diff.diffDocx(docx(prev), docx(next)).action, "patch");
+  });
+
+  check("tables, equations, images, comments, fields, notes, and revisions require reload", () => {
+    const cases = {
+      table: [TABLE, TABLE.replace("Cell A", "Cell B")],
+      math: ["<w:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></w:p>", "<w:p><m:oMath><m:r><m:t>y</m:t></m:r></m:oMath></w:p>"],
+      image: ["<w:p><w:r><w:drawing><wp:inline/></w:drawing></w:r>" + run("Figure 1") + "</w:p>", "<w:p><w:r><w:drawing><wp:inline/></w:drawing></w:r>" + run("Figure 2") + "</w:p>"],
+      comment: ["<w:p><w:commentRangeStart w:id=\"0\"/>" + run("noted text") + "<w:commentRangeEnd w:id=\"0\"/></w:p>", "<w:p><w:commentRangeStart w:id=\"0\"/>" + run("noted words") + "<w:commentRangeEnd w:id=\"0\"/></w:p>"],
+      field: ["<w:p><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>" + run("1") + "</w:p>", "<w:p><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>" + run("2") + "</w:p>"],
+      note: ["<w:p>" + run("Claim") + "<w:r><w:footnoteReference w:id=\"1\"/></w:r></w:p>", "<w:p>" + run("Claims") + "<w:r><w:footnoteReference w:id=\"1\"/></w:r></w:p>"],
+      revision: ["<w:p><w:ins w:id=\"1\">" + run("added") + "</w:ins></w:p>", "<w:p><w:ins w:id=\"1\">" + run("added more") + "</w:ins></w:p>"]
+    };
+    for (const [feature, [before, after]] of Object.entries(cases)) {
+      const result = diff.diffDocx(docx(BASE.concat([before])), docx(BASE.concat([after])));
+      assert.strictEqual(result.action, "reload", feature + " must reload");
+      assert.ok(codes(result).includes(feature), feature + " reason expected, got " + codes(result));
+      assert.deepStrictEqual(result.patches, []);
+    }
+    const insertedTable = diff.diffDocx(docx(BASE), docx(BASE.concat([TABLE])));
+    assert.deepStrictEqual(codes(insertedTable), ["table"]);
+  });
+
+  check("package parts, section, and paragraph properties require reload", () => {
+    const styled = diff.diffDocx(docx(BASE), docx(BASE, { styles: STYLES.replace("Normal", "Body") }));
+    assert.deepStrictEqual(styled.reasons, [{ code: "part-changed", detail: "word/styles.xml" }]);
+    const restyled = BASE.slice();
+    restyled[0] = para("Introduction", "Heading2");
+    assert.deepStrictEqual(codes(diff.diffDocx(docx(BASE), docx(restyled))), ["paragraph-properties"]);
+    const prevXml = documentXml(BASE);
+    const nextXml = prevXml.replace("w:w=\"11906\"", "w:w=\"12240\"");
+    const result = diff.diffModels(diff.createDocxModel(prevXml), diff.createDocxModel(nextXml));
+    assert.deepStrictEqual(codes(result), ["section"]);
+  });
+
+  check("ambiguous anchors and unsafe inserts require reload", () => {
+    const dup = [para("Repeated line."), para("Repeated line."), para("Tail.")];
+    assert.deepStrictEqual(codes(diff.diffDocx(docx(dup), docx([dup[0], dup[2]]))), ["ambiguous-anchor"]);
+    const atStart = diff.diffDocx(docx(BASE), docx([para("New opening line.")].concat(BASE)));
+    assert.deepStrictEqual(codes(atStart), ["ambiguous-anchor"]);
+    const linked = "<w:p><w:hyperlink w:anchor=\"ref-a\">" + run("(Lamport, 1994)") + "</w:hyperlink></w:p>";
+    assert.deepStrictEqual(codes(diff.diffDocx(docx(BASE), docx(BASE.concat([linked])))), ["formatted-paragraph"]);
+    const empty = diff.diffDocx(docx(BASE), docx(BASE.concat(["<w:p/>"])));
+    assert.deepStrictEqual(codes(empty), ["formatted-paragraph"]);
+    const clash = [para("Alpha one."), para("Beta two.")];
+    const clashNext = [para("Alpha one. Beta two."), para("Beta three.")];
+    assert.strictEqual(diff.diffDocx(docx(clash), docx(clashNext)).action, "reload");
+  });
+
+  check("change limit and unreadable input fall back to reload", () => {
+    const next = BASE.map((block) => block.replace("</w:t>", " updated</w:t>"));
+    const limited = diff.diffDocx(docx(BASE), docx(next), { maxChanges: 1 });
+    assert.deepStrictEqual(codes(limited), ["too-many-changes"]);
+    assert.strictEqual(limited.stats.modified, 4);
+    const broken = diff.diffDocx(docx(BASE), Buffer.from("not a zip at all, just some bytes padding"));
+    assert.strictEqual(broken.action, "reload");
+    assert.strictEqual(broken.reasons[0].code, "unreadable-docx");
+    assert.strictEqual(typeof broken.fingerprints.prev, "string");
+  });
+
+  check("appending text to a paragraph and mid-word edits produce safe granular patches", () => {
+    const appended = BASE.slice();
+    appended[3] = para("WordCraft shows the result live. Updates stay fast.");
+    const appendResult = diff.diffDocx(docx(BASE), docx(appended));
+    assert.strictEqual(appendResult.action, "patch");
+    assert.deepStrictEqual(appendResult.patches, [{
+      type: "replaceText",
+      prevIndex: 3,
+      nextIndex: 3,
+      runIndex: 0,
+      find: "live.",
+      replace: "live. Updates stay fast."
+    }]);
+
+    const prevWord = [para("Automated testing catches regressions.")];
+    const nextWord = [para("Automated tested catches regressions.")];
+    const wordResult = diff.diffDocx(docx(prevWord), docx(nextWord));
+    assert.strictEqual(wordResult.action, "patch");
+    assert.deepStrictEqual(wordResult.patches, [{
+      type: "replaceText",
+      prevIndex: 0,
+      nextIndex: 0,
+      runIndex: 0,
+      find: "testing",
+      replace: "tested"
+    }]);
+  });
+
+  check("multi-paragraph comment ranges and hyperlink text edits require reload", () => {
+    const spanningPrev = [
+      "<w:p><w:commentRangeStart w:id=\"7\"/>" + run("Start of commented section.") + "</w:p>",
+      para("Middle paragraph inside open comment range."),
+      "<w:p>" + run("End of commented section.") + "<w:commentRangeEnd w:id=\"7\"/></w:p>"
+    ];
+    const spanningNext = [
+      spanningPrev[0],
+      para("Middle paragraph modified inside open comment range."),
+      spanningPrev[2]
+    ];
+    const spanResult = diff.diffDocx(docx(spanningPrev), docx(spanningNext));
+    assert.strictEqual(spanResult.action, "reload");
+    assert.ok(codes(spanResult).includes("comment"));
+
+    const linkPrev = ["<w:p><w:hyperlink w:anchor=\"ref-a\">" + run("Old Link Text") + "</w:hyperlink></w:p>"];
+    const linkNext = ["<w:p><w:hyperlink w:anchor=\"ref-a\">" + run("New Link Text") + "</w:hyperlink></w:p>"];
+    const linkResult = diff.diffDocx(docx(linkPrev), docx(linkNext));
+    assert.strictEqual(linkResult.action, "reload");
+    assert.ok(codes(linkResult).includes("formatted-paragraph"));
+  });
+
+  check("sequential modify plus insert anchors cleanly while colliding sequence reloads", () => {
+    const next = [
+      BASE[0],
+      BASE[1],
+      para("Citations are rebuilt by Pandoc on every single save."),
+      para("A follow-up paragraph anchored on the edited paragraph."),
+      BASE[3]
+    ];
+    const res = diff.diffDocx(docx(BASE), docx(next));
+    assert.strictEqual(res.action, "patch");
+    assert.strictEqual(res.patches.length, 2);
+    assert.strictEqual(res.patches[0].type, "replaceText");
+    assert.strictEqual(res.patches[1].type, "insertParagraph");
+    assert.strictEqual(res.patches[1].after, "Citations are rebuilt by Pandoc on every single save.");
+  });
+
+  check("diff output is deterministic", () => {
+    const next = BASE.slice(0, 2).concat([para("Changed citation sentence."), TABLE, BASE[3]]);
+    const first = diff.diffDocx(docx(BASE), docx(next));
+    const second = diff.diffDocx(docx(BASE), docx(next));
+    assert.deepStrictEqual(first, second);
+    assert.strictEqual(first.action, "reload");
+  });
+
+  console.log("\nAll OOXML diff tests passed! (" + passed + " checks)");
+}
+
+try {
+  runTests();
+} catch (err) {
+  console.error("OOXML diff test failed:", err);
+  process.exit(1);
+}
