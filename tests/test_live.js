@@ -1004,6 +1004,38 @@ async function runTests() {
       assert.strictEqual(orphanLaunches, 0, "must refuse to spawn a second WordCraft instance when uncontrollable instance is running");
     });
 
+    await check("second live session refuses to open a second staging window", async () => {
+      const projDir = makeProjectFixture(tmpDir, "proj-second-session");
+      const stateFile = path.join(tmpDir, "second-session-state.json");
+      live.writeInstanceState(stateFile, { host: "127.0.0.1", port: 7982, pid: 9998, token: "b".repeat(64), launchedByNyerast: false });
+      const env = createFakeWordcraftEnvironment({
+        initialDocs: [
+          { id: 1, path: "/home/user/thesis-notes.docx", dirty: true, active: false },
+          { id: 2, path: "/tmp/nyerast-live-AbCdEf/Document-r8.docx", dirty: true, active: true }
+        ]
+      });
+      await assert.rejects(
+        () => live.startLiveSession({
+          targetArg: projDir,
+          stagingRootDir: path.join(tmpDir, "staging-second"),
+          skipInstallCheck: true,
+          stateFile,
+          wordcraftConfigDirs: [],
+          listProcessesFn: () => [{ pid: 9998, args: "wordcraft --control 7982", controlPort: 7982 }],
+          probeFn: async (_host, port) => port === 7982,
+          connectWordcraftFn: env.connectWordcraftFn,
+          watch: false,
+          buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml("Second")])); },
+          log: () => {},
+          warn: () => {}
+        }),
+        (err) => err.code === "LIVE_ALREADY_RUNNING" && /No second window was opened/i.test(err.message)
+      );
+      assert.strictEqual(env.calls.some((c) => c.tool === "open_document"), false,
+        "refused session must not open another staging document");
+      assert.strictEqual(env.docs.length, 2, "existing documents stay untouched");
+    });
+
     await check("unsupported WordCraft version and missing WordCraft fail with clear messages", async () => {
       const projDir = makeProjectFixture(tmpDir, "proj-version");
       await assert.rejects(
