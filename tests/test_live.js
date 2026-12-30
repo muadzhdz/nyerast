@@ -3229,6 +3229,82 @@ async function runTests() {
       assert.ok(live.parseLiveCliArgs(["--agent="]).error);
     });
 
+
+    await check("session status is TTY-aware and notifications are opt-in and safe", () => {
+      const line = live.formatSessionStatus({
+        agentDisplay: "Sasha", patchCount: 3, startedAt: 1000, now: 1000 + 125000, held: true, review: true
+      });
+      assert.match(line, /Sasha/);
+      assert.match(line, /3 patches/);
+      assert.match(line, /2m 05s/);
+      assert.match(line, /held change waiting/);
+      assert.match(line, /review mode/);
+
+      const capture = (isTTY) => {
+        const chunks = [];
+        return { chunks, stream: { isTTY, write: (c) => chunks.push(c) } };
+      };
+      // Non-TTY: plain lines, zero ANSI.
+      let cap = capture(false);
+      let reporter = live.createStatusReporter({ stream: cap.stream, env: {} });
+      reporter.update({ patchCount: 1, startedAt: Date.now() });
+      reporter.finish({ patchCount: 2, startedAt: Date.now() });
+      assert.ok(cap.chunks.join("").length > 0);
+      assert.strictEqual(cap.chunks.join("").includes("\u001b"), false, "non-TTY output has no ANSI");
+      // NO_COLOR and TERM=dumb disable ANSI even on a TTY.
+      for (const env of [{ NO_COLOR: "1" }, { TERM: "dumb" }]) {
+        cap = capture(true);
+        reporter = live.createStatusReporter({ stream: cap.stream, env });
+        assert.strictEqual(reporter.ansi, false);
+        reporter.update({ patchCount: 1, startedAt: Date.now() });
+        assert.strictEqual(cap.chunks.join("").includes("\u001b"), false);
+      }
+      // Plain TTY gets the living line.
+      cap = capture(true);
+      reporter = live.createStatusReporter({ stream: cap.stream, env: { TERM: "xterm" } });
+      assert.strictEqual(reporter.ansi, true);
+      reporter.update({ patchCount: 1, startedAt: Date.now() });
+      assert.strictEqual(cap.chunks.join("").includes("\u001b"), true);
+
+      // Notifications: off by default, generic message, shell:false,
+      // argument arrays only (nothing interpolated from user input).
+      const calls = [];
+      const execFileFn = (cmd, args, opts, cb) => { calls.push({ cmd, args, opts }); cb(null); };
+      assert.strictEqual(live.notifySessionEvent({ enabled: false, event: "started", env: { DISPLAY: ":0" }, platform: "linux", execFileFn }), false);
+      assert.strictEqual(calls.length, 0, "default off means no notifier runs");
+      assert.strictEqual(live.notifySessionEvent({ enabled: true, event: "started", env: { DISPLAY: ":0" }, platform: "linux", execFileFn }), true);
+      assert.strictEqual(calls[0].cmd, "notify-send");
+      assert.deepStrictEqual(calls[0].args, ["Nyerast", "Live preview session started."]);
+      assert.strictEqual(calls[0].opts.shell, false);
+      // Headless / SSH / CI are skipped silently.
+      for (const env of [{}, { SSH_CONNECTION: "x", DISPLAY: ":0" }, { CI: "true", DISPLAY: ":0" }]) {
+        assert.strictEqual(live.notifySessionEvent({ enabled: true, event: "ended", env, platform: "linux", execFileFn }), false);
+      }
+      assert.strictEqual(calls.length, 1);
+      // macOS/Windows use fixed generic strings.
+      live.notifySessionEvent({ enabled: true, event: "ended", env: {}, platform: "darwin", execFileFn });
+      assert.strictEqual(calls[1].cmd, "osascript");
+      assert.match(calls[1].args[1], /Live preview session ended\./);
+      live.notifySessionEvent({ enabled: true, event: "ended", env: {}, platform: "win32", execFileFn });
+      assert.strictEqual(calls[2].cmd, "powershell");
+      assert.strictEqual(calls[2].opts.shell, false);
+      // A missing notifier fails silently.
+      assert.strictEqual(live.notifySessionEvent({
+        enabled: true, event: "started", env: { DISPLAY: ":0" }, platform: "linux",
+        execFileFn: () => { throw new Error("ENOENT"); }
+      }), false);
+      // Status line strips control sequences from the agent name, and
+      // SSH_CLIENT sessions never notify.
+      const injected = live.formatSessionStatus({ agentDisplay: "Evil\u001b[31m\nName", patchCount: 0 });
+      assert.strictEqual(injected.includes("\u001b"), false, "status line strips control sequences");
+      assert.strictEqual(injected.includes("\n"), false);
+      assert.strictEqual(live.notifySessionEvent({
+        enabled: true, event: "started", env: { DISPLAY: ":0", SSH_CLIENT: "x" }, platform: "linux", execFileFn
+      }), false);
+      assert.strictEqual(live.parseLiveCliArgs(["--notify"]).notify, true);
+      assert.strictEqual(live.parseLiveCliArgs([]).notify, false);
+    });
+
     console.log("\nAll " + passed + " live preview tests passed!");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
