@@ -464,7 +464,7 @@ class TestReportDoctor(unittest.TestCase):
 
         tpl_dir = os.path.join(get_project_root(), "templates", "default")
 
-        def run_case(wc_found, wc_cli_found, ver_map, extra_args=None):
+        def run_case(wc_found, ver_map, extra_args=None):
             deps = [
                 ("pandoc", "Pandoc Document Engine", True, True),
                 ("typst", "Typst Typesetting Engine", True, True),
@@ -474,11 +474,10 @@ class TestReportDoctor(unittest.TestCase):
                 ("pdftotext", "Poppler PDF Utils", False, True),
                 ("soffice", "LibreOffice", False, False),
                 ("wordcraft", "WordCraft (Live Preview)", False, wc_found),
-                ("wordcraft-cli", "WordCraft CLI (Live)", False, wc_cli_found),
             ]
             args = ["report-doctor.py", tpl_dir] + (extra_args or [])
             buf = io.StringIO()
-            clean_env = {k: v for k, v in os.environ.items() if k not in ("WORDCRAFT_BIN", "WORDCRAFT_CLI_BIN")}
+            clean_env = {k: v for k, v in os.environ.items() if k not in ("WORDCRAFT_BIN",)}
             with mock.patch.dict(os.environ, clean_env, clear=True), \
                  mock.patch.object(report_doctor, "check_dependencies", return_value=(deps, True)), \
                  mock.patch.object(report_doctor, "shutil") as mock_shutil, \
@@ -489,7 +488,7 @@ class TestReportDoctor(unittest.TestCase):
                 rc = report_doctor.main()
             return rc, buf.getvalue()
 
-        rc_missing, out_missing = run_case(False, False, {"typst": "0.15.1", "pandoc": "3.7.0.2"}, ["--json"])
+        rc_missing, out_missing = run_case(False, {"typst": "0.15.1", "pandoc": "3.7.0.2"}, ["--json"])
         data_missing = json.loads(out_missing)
         self.assertEqual(rc_missing, 0)
         self.assertEqual(data_missing["status"], "HEALTHY")
@@ -498,11 +497,12 @@ class TestReportDoctor(unittest.TestCase):
         self.assertEqual(dep_missing["wordcraft"]["required"], False)
         self.assertEqual(dep_missing["wordcraft"]["found"], False)
         self.assertEqual(dep_missing["wordcraft"]["optional_feature"], "live")
-        self.assertEqual(dep_missing["wordcraft"]["min_version"], "0.19.0")
+        self.assertEqual(dep_missing["wordcraft"]["min_version"], "0.22.0")
+        self.assertNotIn("wordcraft-cli", dep_missing, "the MCP bridge binary is no longer probed")
 
         rc_ok, out_ok = run_case(
-            True, True,
-            {"typst": "0.15.1", "pandoc": "3.7.0.2", "wordcraft": "0.19.1", "wordcraft-cli": "0.19.1"},
+            True,
+            {"typst": "0.15.1", "pandoc": "3.7.0.2", "wordcraft": "0.22.0"},
             ["--json"],
         )
         data_ok = json.loads(out_ok)
@@ -510,21 +510,20 @@ class TestReportDoctor(unittest.TestCase):
         self.assertEqual(data_ok["status"], "HEALTHY")
         dep_ok = {d["command"]: d for d in data_ok["dependencies"]}
         self.assertEqual(dep_ok["wordcraft"]["version_status"], "ok")
-        self.assertEqual(dep_ok["wordcraft-cli"]["version_status"], "ok")
 
         rc_old, out_old = run_case(
-            True, True,
-            {"typst": "0.15.1", "pandoc": "3.7.0.2", "wordcraft": "0.18.9", "wordcraft-cli": "0.18.9"},
+            True,
+            {"typst": "0.15.1", "pandoc": "3.7.0.2", "wordcraft": "0.21.0"},
             ["--json"],
         )
         data_old = json.loads(out_old)
         self.assertEqual(rc_old, 0, "outdated optional WordCraft must never fail doctor")
         self.assertEqual(data_old["errors_count"], 0)
-        self.assertGreaterEqual(data_old["warnings_count"], 2)
+        self.assertGreaterEqual(data_old["warnings_count"], 1)
         dep_old = {d["command"]: d for d in data_old["dependencies"]}
         self.assertEqual(dep_old["wordcraft"]["version_status"], "warn")
 
-        rc_text, out_text = run_case(False, False, {"typst": "0.15.1", "pandoc": "3.7.0.2"})
+        rc_text, out_text = run_case(False, {"typst": "0.15.1", "pandoc": "3.7.0.2"})
         self.assertEqual(rc_text, 0)
         self.assertIn("experimental", out_text.lower())
         self.assertIn("[INFO]", out_text)

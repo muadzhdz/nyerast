@@ -7,7 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ## [Unreleased]
 
 ### Added
-- **Live Preview (`nyerast live`, experimental)**: Patch a single WordCraft staging window in place as Markdown, BibTeX, or metadata saves, with held changes instead of a second window and optional `--review` using WordCraft's built-in tracked changes and Accept/Reject. WordCraft is optional; `doctor` reports it as an optional capability. Verified against WordCraft 0.19.1; WordCraft 0.22 changed its MCP bridge (automation roots are now required and `--connect` is deprecated), so live startup on 0.22 needs the follow-up adaptation before release.
+- **Live Preview (`nyerast live`, experimental)**: Patch a single WordCraft staging window in place as Markdown, BibTeX, or metadata saves, with held changes instead of a second window and optional `--review` using WordCraft's built-in tracked changes and Accept/Reject. WordCraft is optional; `doctor` reports it as an optional capability. Requires WordCraft 0.22.x: Nyerast speaks the app's loopback control protocol directly with a per-session ephemeral token (the pre-0.22 `wordcraft-cli mcp --connect` bridge was removed upstream and could silently fall back to a headless session), and other versions are rejected with a clear message.
 
 ## [0.1.3] - 2026-12-30
 

@@ -45,20 +45,14 @@ VERSION_POLICIES = {
         "upgrade_hint": "Upgrade Pandoc to 3.7+ via `nyerast setup` or https://pandoc.org/",
     },
     "wordcraft": {
-        "min_version": (0, 19, 0),
-        "min_label": "0.19.0",
+        "min_version": (0, 22, 0),
+        "min_label": "0.22.0",
+        "max_version_exclusive": (0, 23, 0),
+        "max_label": "0.23.0",
         "hard_min_version": None,
         "hard_min_label": None,
         "recommended_label": None,
-        "upgrade_hint": "Upgrade WordCraft to 0.19.0+ for experimental `nyerast live`: https://getartcraft.com/apps/wordcraft",
-    },
-    "wordcraft-cli": {
-        "min_version": (0, 19, 0),
-        "min_label": "0.19.0",
-        "hard_min_version": None,
-        "hard_min_label": None,
-        "recommended_label": None,
-        "upgrade_hint": "Upgrade WordCraft CLI to 0.19.0+ for experimental `nyerast live`: https://getartcraft.com/apps/wordcraft",
+        "upgrade_hint": "Install WordCraft 0.22.x for experimental `nyerast live` (other versions are not supported): https://getartcraft.com/apps/wordcraft",
     },
 }
 
@@ -152,6 +146,13 @@ def evaluate_tool_version(cmd, version_str):
             f"Unsupported version (< {policy['hard_min_label']} hard minimum, compilation will fail). {policy['upgrade_hint']}",
         )
 
+    if policy.get("max_version_exclusive") is not None and parsed >= policy["max_version_exclusive"]:
+        return (
+            "warn",
+            min_label,
+            f"Version not supported by `nyerast live` (supported: {min_label} <= WordCraft < {policy['max_label']}). {policy['upgrade_hint']}",
+        )
+
     if parsed < policy["min_version"]:
         rec = policy.get("recommended_label")
         rec_note = f" ({rec} recommended)" if rec and rec != f"{min_label}+" else ""
@@ -178,7 +179,6 @@ def _resolve_optional_binary(cmd, env_var=None):
 def check_dependencies():
     python_command = os.path.basename(sys.executable)
     wordcraft_bin, has_wordcraft = _resolve_optional_binary("wordcraft", "WORDCRAFT_BIN")
-    wordcraft_cli_bin, has_wordcraft_cli = _resolve_optional_binary("wordcraft-cli", "WORDCRAFT_CLI_BIN")
     tools = [
         ("pandoc", "Pandoc Document Engine", True),
         ("typst", "Typst Typesetting Engine", True),
@@ -188,7 +188,6 @@ def check_dependencies():
         ("pdftotext", "Poppler PDF Utils", False),
         ("soffice", "LibreOffice", False),
         ("wordcraft", "WordCraft (Live Preview)", False),
-        ("wordcraft-cli", "WordCraft CLI (Live)", False),
     ]
 
     results = []
@@ -198,8 +197,6 @@ def check_dependencies():
             found = sys.version_info.major == 3
         elif cmd == "wordcraft":
             found = has_wordcraft
-        elif cmd == "wordcraft-cli":
-            found = has_wordcraft_cli
         else:
             found = shutil.which(cmd) is not None
         if "ImageMagick" in name and found:
@@ -440,8 +437,6 @@ def main():
                 probe_cmd = cmd
                 if cmd == "wordcraft":
                     probe_cmd, _ = _resolve_optional_binary("wordcraft", "WORDCRAFT_BIN")
-                elif cmd == "wordcraft-cli":
-                    probe_cmd, _ = _resolve_optional_binary("wordcraft-cli", "WORDCRAFT_CLI_BIN")
                 version = get_tool_version(probe_cmd)
                 version_status, min_version, version_message = evaluate_tool_version(cmd, version)
 
@@ -453,7 +448,7 @@ def main():
             "version": version,
             "min_version": min_version,
         }
-        if cmd in ("wordcraft", "wordcraft-cli"):
+        if cmd == "wordcraft":
             entry["optional_feature"] = "live"
         if version_status is not None:
             entry["version_status"] = version_status
@@ -477,7 +472,7 @@ def main():
             else:
                 if req:
                     print(f"    {RED}[FAIL]{NC} {name:<24}: NOT FOUND (Required)")
-                elif cmd in ("wordcraft", "wordcraft-cli"):
+                elif cmd == "wordcraft":
                     print(f"    {YELLOW}[INFO]{NC} {name:<24}: Not found (Optional, for experimental `nyerast live`)")
                 else:
                     print(f"    {YELLOW}[INFO]{NC} {name:<24}: Not found (Optional)")

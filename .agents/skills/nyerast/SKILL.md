@@ -34,7 +34,7 @@ Prefer native MCP tools whenever available:
 
 ## Live Preview Rules (`nyerast live`, Experimental)
 
-When the user asks for live DOCX preview in WordCraft (`nyerast live`, requires optional WordCraft `>= 0.19.0`; details in `references/live.md` and MCP resource `nyerast://docs/live`):
+When the user asks for live DOCX preview in WordCraft (`nyerast live`, requires optional WordCraft `0.22.x`; details in `references/live.md` and MCP resource `nyerast://docs/live`):
 - **Markdown is the source of truth**: Always edit `chapters/*.md`, `cover.md`, `metadata.yml`, and `references.bib` — never tell the user or an agent to edit the manuscript inside WordCraft.
 - **WordCraft is preview only**: Treat WordCraft strictly as a read-only visual preview (one WordCraft instance, one staging document; pre-existing user documents stay open untouched in their own windows); never click Restore/Discard on its recovery screen and never touch user documents.
 - **One staging window**: Default saves patch the staging document in place and never open a second window. Changes that cannot patch safely are held for an explicit user choice; reload only happens on explicit approval or `--reload-only`.
