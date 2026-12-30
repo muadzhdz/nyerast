@@ -732,6 +732,43 @@ function runTests() {
     console.log("  - Skipping real buildDocx integration test (pandoc/python unavailable)");
   }
 
+
+  check("identical table cell texts anchor to the changed cell, not the first copy", () => {
+    const cell = (text) => "<w:tc>" + para(text) + "</w:tc>";
+    const table = (a, b, c, d) =>
+      "<w:tbl><w:tr>" + cell(a) + cell(b) + "</w:tr><w:tr>" + cell(c) + cell(d) + "</w:tr></w:tbl>";
+    const before = [para("Results", "Heading1"), table("0", "N/A", "0", "N/A"), para("After the table.")];
+    // Second "0" (row 2, cell 1) changes: occurrence must be 2.
+    const secondZero = diff.diffDocx(docx(before), docx([before[0], table("0", "N/A", "42", "N/A"), before[2]]));
+    assert.strictEqual(secondZero.action, "patch", JSON.stringify(secondZero.reasons));
+    assert.strictEqual(secondZero.patches.length, 1);
+    assert.strictEqual(secondZero.patches[0].find, "0");
+    assert.strictEqual(secondZero.patches[0].occurrence, 2,
+      "patching the second identical cell must not overwrite the first");
+    // Second "N/A" changes: occurrence must be 2 as well.
+    const secondNa = diff.diffDocx(docx(before), docx([before[0], table("0", "N/A", "0", "done"), before[2]]));
+    assert.strictEqual(secondNa.action, "patch", JSON.stringify(secondNa.reasons));
+    assert.strictEqual(secondNa.patches[0].occurrence, 2);
+    // First cell changes: occurrence stays 1.
+    const firstZero = diff.diffDocx(docx(before), docx([before[0], table("7", "N/A", "0", "N/A"), before[2]]));
+    assert.strictEqual(firstZero.action, "patch", JSON.stringify(firstZero.reasons));
+    assert.strictEqual(firstZero.patches[0].occurrence, 1);
+    // Two identical cells change in one save: the second patch's
+    // occurrence must account for the first patch already removing a
+    // copy, or it would land on the third cell.
+    const threeRows = (a, b, c) =>
+      "<w:tbl><w:tr>" + cell(a) + "</w:tr><w:tr>" + cell(b) + "</w:tr><w:tr>" + cell(c) + "</w:tr></w:tbl>";
+    const both = diff.diffDocx(
+      docx([para("Results", "Heading1"), threeRows("0", "0", "0"), para("After.")]),
+      docx([para("Results", "Heading1"), threeRows("1", "2", "0"), para("After.")])
+    );
+    assert.strictEqual(both.action, "patch", JSON.stringify(both.reasons));
+    assert.strictEqual(both.patches.length, 2);
+    assert.strictEqual(both.patches[0].occurrence, 1);
+    assert.strictEqual(both.patches[1].occurrence, 1,
+      "after the first 0 becomes 1, the second cell is the first remaining 0");
+  });
+
   console.log("\nAll OOXML diff tests passed! (" + passed + " checks)");
 }
 
