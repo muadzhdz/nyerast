@@ -1101,9 +1101,12 @@ async function runTests() {
     const cliProbe = wc.probeBinaryVersion(wc.resolveWordcraftBins().cliBin);
     if (cliProbe.found && cliProbe.version && wc.isVersionSupported(cliProbe.version)) {
       await check("real headless wordcraft-cli mcp handshake matches capability and 18-tool contract (S-02, S-04)", async () => {
+        // WordCraft >= 0.22 requires both automation roots even for a
+        // headless handshake; older releases accept the flags too.
+        const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "nyerast-wc-handshake-"));
         const liveClient = wc.createMcpClient({
           command: cliProbe.bin,
-          args: ["mcp"],
+          args: ["mcp", "--automation-read-root", rootDir, "--automation-write-root", rootDir],
           timeoutMs: 5000
         });
         try {
@@ -1117,6 +1120,7 @@ async function runTests() {
           }
         } finally {
           await liveClient.close();
+          fs.rmSync(rootDir, { recursive: true, force: true });
         }
       });
     } else {
