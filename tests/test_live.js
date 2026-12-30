@@ -11,6 +11,7 @@ const { spawnSync } = require("child_process");
 const live = require("../lib/live");
 const diff = require("../lib/docx-diff");
 const wc = require("../lib/wordcraft");
+const identity = require("../lib/identity");
 
 let passed = 0;
 
@@ -156,6 +157,9 @@ function createFakeWordcraftEnvironment(config = {}) {
   let disconnectOnNextList = false;
   let failCloseDocIds = new Set(config.failCloseDocIds || []);
   let failListDocuments = Boolean(config.failListDocuments);
+  let sessionAuthor = config.sessionAuthor || "Ada";
+  let failSetAuthor = Boolean(config.failSetAuthor);
+  let disconnectOnSetAuthorRestore = false;
 
   const okResult = (json) => ({
     isError: false,
@@ -202,6 +206,7 @@ function createFakeWordcraftEnvironment(config = {}) {
   };
   const noteTrackedMutation = (target) => {
     if (target.tracking) {
+      target.revisionAuthor = sessionAuthor;
       if (target.revisions === 0) target.reviewSnapshot = target.text;
       target.revisions += 1;
     }
@@ -495,6 +500,17 @@ function createFakeWordcraftEnvironment(config = {}) {
           documents: snapshotDocs()
         });
       }
+      if (cmd === "file.setAuthor") {
+        if (failSetAuthor) return errResult("setAuthor refused (simulated)");
+        if (disconnectOnSetAuthorRestore && params.name === (config.sessionAuthor || "Ada")) {
+          closed = true;
+          const err = new Error("WordCraft control connection closed unexpectedly");
+          err.code = "WORDCRAFT_PROCESS_EXITED";
+          throw err;
+        }
+        sessionAuthor = params.name;
+        return okResult({ author: sessionAuthor });
+      }
       if (cmd === "review.trackChanges") {
         const target = findDoc(args.doc);
         if (!target) return errResult("no document");
@@ -625,7 +641,10 @@ function createFakeWordcraftEnvironment(config = {}) {
     setFailBatchOnCommand: (cmd) => { failBatchOnCommand = cmd; },
     setFailSelectText: (val) => { failSelectText = Boolean(val); },
     setFailCloseDocIds: (ids) => { failCloseDocIds = new Set(ids); },
-    setFailListDocuments: (val) => { failListDocuments = Boolean(val); }
+    setFailListDocuments: (val) => { failListDocuments = Boolean(val); },
+    getSessionAuthor: () => sessionAuthor,
+    setFailSetAuthor: (val) => { failSetAuthor = Boolean(val); },
+    setDisconnectOnSetAuthorRestore: (val) => { disconnectOnSetAuthorRestore = Boolean(val); }
   };
 }
 
@@ -3016,6 +3035,198 @@ async function runTests() {
       watchReg.emitChange("images", watchProj);
       assert.strictEqual(watchReg.watchers.length, countAfterClose,
         "no watcher is added after close");
+    });
+
+
+    await check("agent identity precedence covers every tier with guessed labels", () => {
+      const base = { env: {}, gitUserName: "Ada User", configPath: path.join(tmpDir, "no-config.json") };
+      const cases = [
+        [{ agentFlag: "Flag Agent", mcpClientName: "MCP Client", env: { NYERAST_AGENT: "Env Agent", CLAUDECODE: "1" }, configAlias: "Alias" }, "Flag Agent", "flag", false],
+        [{ mcpClientName: "MCP Client", env: { NYERAST_AGENT: "Env Agent", CLAUDECODE: "1" }, configAlias: "Alias" }, "MCP Client", "mcp-client", false],
+        [{ env: { NYERAST_AGENT: "Env Agent", CLAUDECODE: "1" }, configAlias: "Alias" }, "Env Agent", "env", false],
+        [{ env: { CLAUDECODE: "1" }, configAlias: "Alias" }, "Alias", "config-alias", false],
+        [{ env: { NYERAST_AGENT_ALIAS: "Env Alias", CLAUDECODE: "1" } }, "Env Alias", "config-alias", false],
+        [{ env: { CLAUDECODE: "1" } }, "Claude Code", "heuristic", true],
+        [{ env: { CODEX_HOME: "/tmp/codex" } }, "Codex", "heuristic", true],
+        [{ env: {} }, "Ada User", "user", false]
+      ];
+      for (const [opts, name, source, guessed] of cases) {
+        const resolved = identity.resolveAgentIdentity(Object.assign({}, base, opts));
+        assert.strictEqual(resolved.name, name, source + " name");
+        assert.strictEqual(resolved.source, source);
+        assert.strictEqual(resolved.guessed, guessed, source + " guessed label");
+        if (guessed) assert.match(resolved.displayName, /\(guessed\)$/, "heuristic is labeled guessed");
+        assert.strictEqual(resolved.userName, "Ada User");
+      }
+      // Explicit names are sanitized; blank/control-only names fall through.
+      assert.strictEqual(
+        identity.resolveAgentIdentity(Object.assign({}, base, { agentFlag: "  Sasha\u0007 (Muse) " })).name,
+        "Sasha (Muse)"
+      );
+      assert.strictEqual(
+        identity.resolveAgentIdentity(Object.assign({}, base, { agentFlag: "   ", env: { NYERAST_AGENT: "Env Agent" } })).source,
+        "env"
+      );
+      // Config file alias is explicit and beats heuristics.
+      const cfg = path.join(tmpDir, "identity-config.json");
+      fs.writeFileSync(cfg, JSON.stringify({ agentAlias: "File Alias" }), "utf8");
+      assert.strictEqual(
+        identity.resolveAgentIdentity({ env: { CLAUDECODE: "1" }, gitUserName: "Ada User", configPath: cfg }).name,
+        "File Alias"
+      );
+      // CLI flag parsing.
+      assert.strictEqual(live.parseLiveCliArgs(["--agent", "Sasha"]).agent, "Sasha");
+      assert.strictEqual(live.parseLiveCliArgs(["--agent=Sasha"]).agent, "Sasha");
+      assert.ok(live.parseLiveCliArgs(["--agent"]).error);
+    });
+
+    await check("staging edits are attributed to the agent and the author is restored", async () => {
+      const projDir = makeProjectFixture(tmpDir, "proj-identity");
+      const env = createFakeWordcraftEnvironment({ sessionAuthor: "Ada User" });
+      let blocks = [paraXml("Identity Title", "Heading1"), paraXml("First body.")];
+      const session = await live.startLiveSession({
+        targetArg: projDir,
+        stagingRootDir: path.join(tmpDir, "staging-identity"),
+        review: true,
+        agent: "Sasha",
+        originalAuthor: "Ada User",
+        env: {},
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "identity-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes(blocks)); },
+        startWordcraftSessionFn: env.startWordcraftSessionFn,
+        onHeldChange: async () => "hold",
+        log: () => {},
+        warn: () => {}
+      });
+      assert.strictEqual(session.getAgentIdentity().name, "Sasha");
+      assert.strictEqual(session.getAgentIdentity().source, "flag");
+      const docId = session.getActiveDocId();
+      blocks = [paraXml("Identity Title", "Heading1"), paraXml("Second body.")];
+      assert.strictEqual((await session.syncOnce(["chapters/ch1.md"])).action, "review");
+      const doc = env.docs.find((d) => d.id === docId);
+      assert.strictEqual(doc.revisionAuthor, "Sasha", "tracked changes carry the agent name");
+      assert.strictEqual(env.getSessionAuthor(), "Ada User", "author restored after the operation");
+      const setAuthorCalls = env.calls
+        .filter((c) => c.tool === "execute" && c.args.command === "file.setAuthor")
+        .map((c) => c.args.params.name);
+      assert.deepStrictEqual(setAuthorCalls, ["Sasha", "Ada User"]);
+      await session.close();
+    });
+
+    await check("author recovery survives IPC failure and restores on reconnect", async () => {
+      const projDir = makeProjectFixture(tmpDir, "proj-author-recovery");
+      const recoveryFile = path.join(tmpDir, "author-recovery-test.json");
+      const env = createFakeWordcraftEnvironment({ sessionAuthor: "Ada User" });
+      let blocks = [paraXml("Recovery Title", "Heading1"), paraXml("First body.")];
+      const sessionOpts = (stateName, envRef) => ({
+        targetArg: projDir,
+        stagingRootDir: path.join(tmpDir, "staging-author-recovery-" + stateName),
+        agent: "Sasha",
+        originalAuthor: "Ada User",
+        env: {},
+        authorRecoveryFile: recoveryFile,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, stateName),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes(blocks)); },
+        startWordcraftSessionFn: envRef.startWordcraftSessionFn,
+        onHeldChange: async () => "hold",
+        log: () => {},
+        warn: () => {}
+      });
+      const session = await live.startLiveSession(sessionOpts("recovery-state1.json", env));
+      env.setDisconnectOnSetAuthorRestore(true);
+      blocks = [paraXml("Recovery Title", "Heading1"), paraXml("Second body.")];
+      await session.syncOnce(["chapters/ch1.md"]).catch(() => {});
+      assert.strictEqual(fs.existsSync(recoveryFile), true,
+        "failed restore persists recovery state instead of leaking silently");
+      const recovery = JSON.parse(fs.readFileSync(recoveryFile, "utf8"));
+      assert.strictEqual(recovery.originalAuthor, "Ada User");
+      await session.close({ wordcraftClosed: true }).catch(() => {});
+
+      // Reconnect (new session, same WordCraft author still "Sasha"):
+      // the original author is restored before new edits.
+      const env2 = createFakeWordcraftEnvironment({ sessionAuthor: "Sasha" });
+      blocks = [paraXml("Recovery Title", "Heading1"), paraXml("Second body.")];
+      const session2 = await live.startLiveSession(sessionOpts("recovery-state2.json", env2));
+      assert.strictEqual(env2.getSessionAuthor(), "Ada User", "reconnect restores the original author");
+      assert.strictEqual(fs.existsSync(recoveryFile), false, "recovery state cleared after restore");
+      await session2.close();
+    });
+
+    await check("final DOCX metadata is cleaned of the agent name, revisions untouched", () => {
+      const core = '<?xml version="1.0"?><cp:coreProperties xmlns:cp="urn:cp" xmlns:dc="urn:dc">' +
+        "<dc:creator>Sasha</dc:creator><cp:lastModifiedBy>Sasha</cp:lastModifiedBy>" +
+        "<dc:title>Thesis</dc:title></cp:coreProperties>";
+      const docXml = '<?xml version="1.0"?><w:document ' + NAMESPACES + '><w:body>' +
+        '<w:p><w:ins w:author="Sasha"><w:r><w:t>Inserted</w:t></w:r></w:ins></w:p>' + SECT +
+        "</w:body></w:document>";
+      const bytes = makeZip([
+        { name: "[Content_Types].xml", content: "<Types/>" },
+        { name: "docProps/core.xml", content: core },
+        { name: "word/document.xml", content: docXml },
+        { name: "word/styles.xml", content: STYLES }
+      ]);
+      const cleaned = identity.cleanDocxMetadata(bytes, { agentNames: ["Sasha"], userName: "Ada User" });
+      assert.strictEqual(cleaned.changed, true);
+      const zip = diff.openZip(cleaned.buffer);
+      const coreOut = zip.read("docProps/core.xml").toString("utf8");
+      assert.match(coreOut, /<dc:creator>Ada User<\/dc:creator>/);
+      assert.match(coreOut, /<cp:lastModifiedBy>Ada User<\/cp:lastModifiedBy>/);
+      assert.match(coreOut, /<dc:title>Thesis<\/dc:title>/);
+      assert.match(zip.read("word/document.xml").toString("utf8"), /w:author="Sasha"/,
+        "Track Changes attribution is preserved");
+      const untouched = identity.cleanDocxMetadata(bytes, { agentNames: ["Nobody"], userName: "Ada User" });
+      assert.strictEqual(untouched.changed, false);
+    });
+
+
+    await check("identity hardening: falsy heuristics, entity-encoded metadata, author restore on throw", async () => {
+      assert.strictEqual(
+        identity.resolveAgentIdentity({ env: { CLAUDECODE: "0", OPENCODE: "false" }, gitUserName: "Ada", configPath: path.join(tmpDir, "none.json") }).source,
+        "user",
+        "falsy heuristic markers do not attribute"
+      );
+      const core = '<?xml version="1.0"?><cp:coreProperties xmlns:cp="urn:cp" xmlns:dc="urn:dc">' +
+        "<dc:creator>O&apos;Brien &#40;Agent&#41;</dc:creator>" +
+        "<cp:lastModifiedBy>Ada</cp:lastModifiedBy></cp:coreProperties>";
+      const bytes = makeZip([
+        { name: "[Content_Types].xml", content: "<Types/>" },
+        { name: "docProps/core.xml", content: core },
+        { name: "word/document.xml", content: buildDocxBytes([paraXml("Body text that compresses well. ".repeat(40))]) },
+        { name: "word/styles.xml", content: STYLES }
+      ]);
+      const cleaned = identity.cleanDocxMetadata(bytes, { agentNames: ["O'Brien (Agent)"], userName: "Ada" });
+      assert.strictEqual(cleaned.changed, true, "entity-encoded agent names are cleaned");
+      const zip = diff.openZip(cleaned.buffer);
+      assert.match(zip.read("docProps/core.xml").toString("utf8"), /<dc:creator>Ada<\/dc:creator>/);
+      assert.ok(zip.read("word/document.xml").length > 0, "deflated rewrite stays readable");
+
+      // withAuthor restores even when the operation throws, and a
+      // refused setAuthor still runs the operation unattributed.
+      const authorCalls = [];
+      const fakeClient = {
+        execute: async (cmd, params) => { authorCalls.push(params.name); return { isError: false }; }
+      };
+      await assert.rejects(
+        () => wc.withAuthor(fakeClient, { agentName: "Sasha", originalAuthor: "Ada" }, async () => { throw new Error("patch boom"); }),
+        /patch boom/
+      );
+      assert.deepStrictEqual(authorCalls, ["Sasha", "Ada"], "author restored after a throwing operation");
+      const refusingClient = { execute: async () => ({ isError: true, text: "refused" }) };
+      let ran = false;
+      await wc.withAuthor(refusingClient, { agentName: "Sasha", originalAuthor: "Ada" }, async () => { ran = true; });
+      assert.strictEqual(ran, true, "refused setAuthor does not block patching");
+      assert.ok(live.parseLiveCliArgs(["--agent", "-x"]).error);
+      assert.ok(live.parseLiveCliArgs(["--agent="]).error);
     });
 
     console.log("\nAll " + passed + " live preview tests passed!");
