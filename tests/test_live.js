@@ -1,0 +1,1320 @@
+"use strict";
+
+const assert = require("assert");
+const EventEmitter = require("events");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const zlib = require("zlib");
+const { spawnSync } = require("child_process");
+
+const live = require("../lib/live");
+const diff = require("../lib/docx-diff");
+const wc = require("../lib/wordcraft");
+
+let passed = 0;
+
+async function check(name, fn) {
+  await fn();
+  passed++;
+  console.log("  ✔ " + name);
+}
+
+function makeZip(entries) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const entry of entries) {
+    const data = Buffer.isBuffer(entry.content) ? entry.content : Buffer.from(entry.content, "utf8");
+    const compressed = zlib.deflateRawSync(data);
+    const crc = diff.crc32(data);
+    const name = Buffer.from(entry.name, "utf8");
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(compressed.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    locals.push(local, name, compressed);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(compressed.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(name.length, 28);
+    central.writeUInt32LE(offset, 42);
+    centrals.push(central, name);
+    offset += 30 + name.length + compressed.length;
+  }
+  const directory = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, directory, end]);
+}
+
+const NAMESPACES = [
+  "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"",
+  "xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"",
+  "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\""
+].join(" ");
+const SECT = "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/></w:sectPr>";
+const STYLES = "<?xml version=\"1.0\"?><w:styles " + NAMESPACES + "><w:style w:styleId=\"Normal\"/></w:styles>";
+
+function esc(text) {
+  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function runXml(text, rPr) {
+  return "<w:r>" + (rPr ? "<w:rPr>" + rPr + "</w:rPr>" : "") + "<w:t xml:space=\"preserve\">" + esc(text) + "</w:t></w:r>";
+}
+
+function paraXml(content, style) {
+  const runs = Array.isArray(content) ? content.join("") : runXml(content);
+  return "<w:p>" + (style ? "<w:pPr><w:pStyle w:val=\"" + style + "\"/></w:pPr>" : "") + runs + "</w:p>";
+}
+
+function buildDocxBytes(blocks, extraParts = {}) {
+  const xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document " +
+    NAMESPACES + "><w:body>" + blocks.join("") + SECT + "</w:body></w:document>";
+  const entries = [
+    { name: "[Content_Types].xml", content: "<Types/>" },
+    { name: "word/document.xml", content: xml },
+    { name: "word/styles.xml", content: extraParts.styles || STYLES }
+  ];
+  return makeZip(entries);
+}
+
+function makeProjectFixture(rootDir, name) {
+  const projDir = path.join(rootDir, name);
+  fs.mkdirSync(path.join(projDir, "chapters"), { recursive: true });
+  fs.writeFileSync(path.join(projDir, "metadata.yml"), 'title: "Live Test"\nauthor:\n  - name: "Ada"\n', "utf8");
+  fs.writeFileSync(path.join(projDir, "references.bib"), "@book{knuth1984,\n  title={The TeXbook},\n  year={1984}\n}\n", "utf8");
+  fs.writeFileSync(path.join(projDir, "chapters", "ch1.md"), "# Introduction\n\nInitial text.\n", "utf8");
+  return projDir;
+}
+
+function createFakeWatcherRegistry() {
+  const listeners = new Map();
+  const watchers = [];
+  const watchFn = (dir, cb) => {
+    const emitter = new EventEmitter();
+    emitter.dir = dir;
+    emitter.closed = false;
+    emitter.close = () => { emitter.closed = true; };
+    listeners.set(dir, cb);
+    watchers.push(emitter);
+    return emitter;
+  };
+  const emitChange = (filename, dir) => {
+    const targetDir = dir || Array.from(listeners.keys())[0];
+    const cb = listeners.get(targetDir);
+    if (cb) cb("change", filename);
+  };
+  return { watchFn, watchers, emitChange };
+}
+
+function createFakeWordcraftEnvironment(config = {}) {
+  let nextDocId = config.startDocId || 10;
+  let closed = false;
+  const docs = (config.initialDocs || []).map((d) => Object.assign({
+    id: d.id,
+    title: d.title || path.basename(d.path || "Document"),
+    path: d.path || null,
+    dirty: Boolean(d.dirty),
+    active: Boolean(d.active),
+    text: d.text !== undefined ? d.text : "User document content.",
+    undoDepth: d.undoDepth !== undefined ? d.undoDepth : 0,
+    appliedRuns: []
+  }));
+  const calls = [];
+  const onCloseCallbacks = [];
+  const onAppExitCallbacks = [];
+  let appStopped = false;
+  let uiState = config.uiState || { tab: "Home", pages: [{ index: 1 }] };
+  let recoveryState = config.recoveryState || { enabled: true, busy: false, documents: [], error: null };
+  let failOpen = config.failOpen || null;
+  let failBatchOnCommand = config.failBatchOnCommand || null;
+  let failSelectText = config.failSelectText || false;
+  let openLeavesInactive = Boolean(config.openLeavesInactive);
+  let switchWindowFails = Boolean(config.switchWindowFails);
+  let saveDocumentFails = Boolean(config.saveDocumentFails);
+  let disconnectOnNextList = false;
+
+  const okResult = (json) => ({
+    isError: false,
+    text: JSON.stringify(json),
+    json,
+    content: [{ type: "text", text: JSON.stringify(json) }]
+  });
+
+  const errResult = (message) => ({
+    isError: true,
+    text: message,
+    json: null,
+    content: [{ type: "text", text: message }]
+  });
+
+  const snapshotDocs = () => docs.map((d) => ({
+    id: d.id,
+    title: d.title,
+    path: d.path,
+    dirty: d.dirty,
+    active: d.active
+  }));
+
+  const findDoc = (docId) => {
+    if (docId !== undefined && docId !== null) {
+      return docs.find((d) => d.id === docId) || null;
+    }
+    return docs.find((d) => d.active) || docs[0] || null;
+  };
+
+  const capabilities = Object.assign({
+    ok: true,
+    serverName: "wordcraft",
+    serverIdentityValid: true,
+    serverVersion: config.version || "0.19.1",
+    minVersion: "0.19.0",
+    versionSupported: true,
+    availableTools: wc.KNOWN_TOOLS.slice(),
+    unknownTools: [],
+    missingRequiredTools: [],
+    supportsGranularPatch: true,
+    supportsRender: true,
+    supportsSave: true,
+    supportsNewDocument: true,
+    supportsGetText: true,
+    supportsInsertTable: true,
+    supportsUiAutomation: true,
+    issues: []
+  }, config.capabilities || {});
+
+  const callTool = async (name, args = {}, reqOpts = {}) => {
+    if (closed) {
+      const err = new Error("WordCraft MCP client is closed.");
+      err.code = "WORDCRAFT_CLOSED";
+      throw err;
+    }
+    calls.push({ tool: name, args: JSON.parse(JSON.stringify(args || {})) });
+
+    if (name === "list_documents") {
+      if (disconnectOnNextList) {
+        const err = new Error("WordCraft MCP process exited unexpectedly");
+        err.code = "WORDCRAFT_PROCESS_EXITED";
+        throw err;
+      }
+      return okResult({ documents: snapshotDocs() });
+    }
+
+    if (name === "ui_inspect") {
+      if (typeof uiState === "function") {
+        return okResult(uiState(docs, calls));
+      }
+      return okResult(uiState);
+    }
+
+    if (name === "open_document") {
+      if (failOpen) {
+        const msg = typeof failOpen === "function" ? failOpen(args.path) : String(failOpen);
+        if (msg) {
+          if (reqOpts.allowError) return errResult(msg);
+          throw new Error(msg);
+        }
+      }
+      const existing = docs.find((d) => d.path && path.resolve(d.path) === path.resolve(args.path));
+      if (existing) {
+        docs.forEach((d) => { d.active = d.id === existing.id; });
+        return okResult({ id: existing.id, path: existing.path, alreadyOpen: true });
+      }
+      const id = nextDocId++;
+      let text = "";
+      try {
+        if (fs.existsSync(args.path)) {
+          text = diff.loadDocx(fs.readFileSync(args.path)).document.fullText;
+        }
+      } catch (_) {
+        text = "";
+      }
+      if (!openLeavesInactive) {
+        docs.forEach((d) => { d.active = false; });
+      }
+      docs.push({
+        id,
+        title: path.basename(args.path, ".docx"),
+        path: args.path,
+        dirty: false,
+        active: !openLeavesInactive,
+        text,
+        undoDepth: 0,
+        appliedRuns: []
+      });
+      if (config.clearBackstageOnOpen) {
+        uiState = { tab: "Home", pages: [{ index: 1 }] };
+      }
+      return okResult({ id, path: args.path, alreadyOpen: false });
+    }
+
+    if (name === "get_text") {
+      const target = findDoc(args.doc);
+      if (!target) return reqOpts.allowError ? errResult("no document") : Promise.reject(new Error("no document"));
+      return okResult({ text: target.text });
+    }
+
+    if (name === "select_text") {
+      const target = findDoc(args.doc);
+      if (!target || failSelectText || !target.text.includes(args.text)) {
+        const msg = "`" + args.text + "` not found";
+        if (reqOpts.allowError) return errResult(msg);
+        throw new Error(msg);
+      }
+      target.selection = args.text;
+      return okResult({ selected: args.text });
+    }
+
+    if (name === "type_text") {
+      const target = findDoc(args.doc);
+      if (!target) return errResult("no document");
+      if (target.selection) {
+        target.text = target.text.replace(target.selection, () => args.text);
+        target.selection = null;
+      } else {
+        target.text += args.text;
+      }
+      target.dirty = true;
+      target.undoDepth += 1;
+      return okResult({ ok: true });
+    }
+
+    if (name === "save_document") {
+      const target = findDoc(args.doc);
+      if (!target || saveDocumentFails) {
+        const msg = "save failed";
+        if (reqOpts.allowError) return errResult(msg);
+        throw new Error(msg);
+      }
+      if (args.path) {
+        fs.writeFileSync(args.path, buildDocxBytes([paraXml(target.text || "Saved")]));
+        target.path = args.path;
+        target.title = path.basename(args.path, ".docx");
+        target.dirty = false;
+      }
+      return okResult({ path: args.path || target.path, saved: true });
+    }
+
+    if (name === "batch") {
+      const target = findDoc(args.doc);
+      if (!target) return errResult("no document");
+      const results = [];
+      let currentProps = {};
+      let currentCharStyle = null;
+      let currentParaStyle = null;
+      const insertedRuns = [];
+      let isInsertAfter = false;
+      let backspaceCount = 0;
+
+      for (const item of args.commands || []) {
+        if (failBatchOnCommand && item.command === failBatchOnCommand) {
+          results.push({ command: item.command, ok: false, error: "simulated failure on " + item.command });
+          return okResult(results);
+        }
+        if (item.command === "select.collapse" && item.params && item.params.end) {
+          isInsertAfter = true;
+        } else if (item.command === "para.style") {
+          currentParaStyle = item.params && item.params.style;
+        } else if (item.command === "format.resetChar") {
+          currentProps = {};
+          currentCharStyle = null;
+        } else if (item.command === "format.charStyle") {
+          currentCharStyle = item.params && item.params.style;
+        } else if (item.command === "format.set") {
+          currentProps = Object.assign({}, currentProps, (item.params && item.params.props) || {});
+        } else if (item.command === "text.insert") {
+          insertedRuns.push(Object.assign(
+            { text: item.params.text },
+            currentParaStyle ? { paraStyle: currentParaStyle } : {},
+            currentCharStyle ? { charStyle: currentCharStyle } : {},
+            currentProps
+          ));
+        } else if (item.command === "text.backspace") {
+          backspaceCount += 1;
+        }
+        results.push({ command: item.command, ok: true });
+      }
+
+      if (insertedRuns.length > 0) {
+        const joined = insertedRuns.map((r) => r.text).join("");
+        if (isInsertAfter && target.selection) {
+          target.text = target.text.replace(target.selection, () => target.selection + "\n" + joined);
+        } else if (target.selection) {
+          target.text = target.text.replace(target.selection, () => joined);
+        } else {
+          target.text += joined;
+        }
+        target.appliedRuns.push(...insertedRuns);
+      } else if (backspaceCount >= 2 && target.selection) {
+        const idx = target.text.indexOf(target.selection);
+        if (idx !== -1) {
+          const end = idx + target.selection.length;
+          if (idx > 0 && target.text[idx - 1] === "\n") {
+            target.text = target.text.slice(0, idx - 1) + target.text.slice(end);
+          } else {
+            target.text = target.text.slice(0, idx) + target.text.slice(end);
+          }
+        }
+      }
+      target.selection = null;
+      target.dirty = true;
+      target.undoDepth += 1;
+      return okResult(results);
+    }
+
+    if (name === "execute") {
+      const cmd = args.command;
+      const params = args.params || {};
+      if (cmd === "file.recover") {
+        if (params.restore || params.discard) {
+          throw new Error("FORBIDDEN: restore or discard must never be called");
+        }
+        if (recoveryState === null) {
+          return errResult("headless session: no recovery");
+        }
+        return okResult(recoveryState);
+      }
+      if (cmd === "edit.undoHistory") {
+        const target = findDoc(args.doc);
+        if (!target) return errResult("no document");
+        return okResult({ depth: target.undoDepth, redo: null, undo: [] });
+      }
+      if (cmd === "view.switchWindows") {
+        if (switchWindowFails) {
+          return errResult("switch failed");
+        }
+        const target = docs.find((d) => d.id === params.id);
+        if (!target) return errResult("unknown doc id");
+        docs.forEach((d) => { d.active = d.id === target.id; });
+        return okResult({ documents: snapshotDocs() });
+      }
+      if (cmd === "file.closeDocument") {
+        const idx = docs.findIndex((d) => d.id === params.id);
+        if (idx === -1) return errResult("unknown document");
+        const target = docs[idx];
+        if (target.dirty && !params.force) {
+          const msg = "the document has unsaved changes: save it first, or pass \"force\": true to discard them";
+          if (reqOpts.allowError) return errResult(msg);
+          throw new Error(msg);
+        }
+        docs.splice(idx, 1);
+        if (docs.length === 0) {
+          docs.push({
+            id: nextDocId++,
+            title: "Document1",
+            path: null,
+            dirty: false,
+            active: true,
+            text: "",
+            undoDepth: 0,
+            appliedRuns: []
+          });
+        } else if (!docs.some((d) => d.active)) {
+          docs[docs.length - 1].active = true;
+        }
+        const activeDoc = docs.find((d) => d.active);
+        return okResult({
+          closed: params.id,
+          active: activeDoc ? activeDoc.id : null,
+          documents: snapshotDocs()
+        });
+      }
+      return okResult({ ok: true });
+    }
+
+    if (name === "click" || name === "key") {
+      throw new Error("FORBIDDEN: UI click/key must never be called");
+    }
+
+    return okResult({ ok: true });
+  };
+
+  const client = {
+    callTool,
+    listDocuments: (reqOpts) => callTool("list_documents", {}, reqOpts),
+    openDocument: (filePath, reqOpts) => callTool("open_document", { path: filePath }, reqOpts),
+    saveDocument: (reqOpts = {}) => callTool("save_document", { path: reqOpts.path, doc: reqOpts.doc }, reqOpts),
+    execute: (command, params, reqOpts = {}) => callTool("execute", { command, params, doc: reqOpts.doc }, reqOpts),
+    batch: (commands, reqOpts = {}) => callTool("batch", { commands, doc: reqOpts.doc }, reqOpts),
+    selectText: (text, reqOpts = {}) => callTool("select_text", { text, occurrence: reqOpts.occurrence, doc: reqOpts.doc }, reqOpts),
+    typeText: (text, reqOpts = {}) => callTool("type_text", { text, doc: reqOpts.doc }, reqOpts),
+    getText: (reqOpts = {}) => callTool("get_text", { doc: reqOpts.doc }, reqOpts),
+    isClosed: () => closed,
+    close: async () => { closed = true; }
+  };
+
+  const app = {
+    pid: config.pid || 42424,
+    stop: async () => { appStopped = true; return { exited: true }; }
+  };
+
+  const connectWordcraftFn = async (opts = {}) => {
+    if (typeof opts.onClose === "function") onCloseCallbacks.push(opts.onClose);
+    if (config.connectError) throw config.connectError;
+    return {
+      client,
+      host: opts.host || "127.0.0.1",
+      port: opts.port || 7981,
+      capabilities,
+      close: () => client.close()
+    };
+  };
+
+  const startWordcraftSessionFn = async (opts = {}) => {
+    if (typeof opts.onClose === "function") onCloseCallbacks.push(opts.onClose);
+    return {
+      client,
+      app,
+      host: opts.host || "127.0.0.1",
+      port: opts.port || 49152,
+      capabilities,
+      onAppExit: (fn) => {
+        onAppExitCallbacks.push(fn);
+        return () => {
+          const i = onAppExitCallbacks.indexOf(fn);
+          if (i !== -1) onAppExitCallbacks.splice(i, 1);
+        };
+      },
+      close: async () => {
+        await client.close();
+        await app.stop();
+      }
+    };
+  };
+
+  return {
+    docs,
+    calls,
+    client,
+    app,
+    capabilities,
+    connectWordcraftFn,
+    startWordcraftSessionFn,
+    isAppStopped: () => appStopped,
+    simulateUserEdit: (docId, newText) => {
+      const target = docs.find((d) => d.id === docId);
+      assert.ok(target, "missing doc to edit: " + docId);
+      target.dirty = true;
+      if (newText !== undefined) target.text = newText;
+      target.undoDepth += 1;
+    },
+    simulateUserClosesDoc: (docId) => {
+      const idx = docs.findIndex((d) => d.id === docId);
+      if (idx !== -1) docs.splice(idx, 1);
+    },
+    simulateAppExit: (info = { exitCode: 0, exitSignal: null }) => {
+      closed = true;
+      for (const fn of onAppExitCallbacks.slice()) fn(info);
+    },
+    simulateClientDisconnect: (err) => {
+      closed = true;
+      for (const fn of onCloseCallbacks.slice()) fn(err || new Error("EOF"));
+    },
+    setDisconnectOnNextList: (val) => { disconnectOnNextList = Boolean(val); },
+    setFailBatchOnCommand: (cmd) => { failBatchOnCommand = cmd; },
+    setFailSelectText: (val) => { failSelectText = Boolean(val); }
+  };
+}
+
+async function runTests() {
+  console.log("Running Nyerast live preview test suite...");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nyerast-live-test-"));
+
+  try {
+    await check("CLI arg parsing enforces loopback endpoints, flags, and experimental help", () => {
+      const helpParsed = live.parseLiveCliArgs(["--help"]);
+      assert.strictEqual(helpParsed.showHelp, true);
+      assert.match(helpParsed.usage, /experimental/i);
+      assert.match(helpParsed.usage, /source of truth/i);
+      assert.match(helpParsed.usage, /preview only/i);
+      assert.match(helpParsed.usage, /nyerast build/i);
+
+      const full = live.parseLiveCliArgs([
+        "my-thesis", "--reload-only", "--page-numbers", "--debounce", "200", "--port", "7981"
+      ]);
+      assert.strictEqual(full.error, undefined);
+      assert.strictEqual(full.targetArg, "my-thesis");
+      assert.strictEqual(full.reloadOnly, true);
+      assert.strictEqual(full.pageNumbers, true);
+      assert.strictEqual(full.debounceMs, 200);
+      assert.strictEqual(full.port, 7981);
+
+      const connected = live.parseLiveCliArgs(["--connect=127.0.0.1:7981"]);
+      assert.deepStrictEqual(connected.connect, { host: "127.0.0.1", port: 7981 });
+      assert.deepStrictEqual(live.parseLiveCliArgs(["--connect", "[::1]:7981"]).connect, { host: "::1", port: 7981 });
+
+      assert.match(live.parseLiveCliArgs(["--connect", "192.168.1.5:7981"]).error, /non-loopback/i);
+      assert.match(live.parseLiveCliArgs(["--connect", "0.0.0.0:7981"]).error, /non-loopback/i);
+      assert.match(live.parseLiveCliArgs(["--connect", "127.0.0.1:7981", "--port", "7981"]).error, /Cannot combine/i);
+      assert.match(live.parseLiveCliArgs(["--port", "99999"]).error, /Invalid WordCraft control port/i);
+      assert.match(live.parseLiveCliArgs(["--debounce", "-5"]).error, /Invalid value/i);
+      assert.match(live.parseLiveCliArgs(["--unknown"]).error, /Unknown option/i);
+
+      const cliHelp = spawnSync(process.execPath, [path.join(__dirname, "../bin/nyerast.js"), "live", "--help"], {
+        encoding: "utf8"
+      });
+      assert.strictEqual(cliHelp.status, 0);
+      assert.match(cliHelp.stdout, /experimental/i);
+      const cliBad = spawnSync(process.execPath, [path.join(__dirname, "../bin/nyerast.js"), "live", "--bad-flag"], {
+        encoding: "utf8"
+      });
+      assert.strictEqual(cliBad.status, 1);
+    });
+
+    await check("watch path filter allows sources and ignores build outputs and editor swap files", () => {
+      assert.strictEqual(live.shouldIgnoreLiveWatchPath("chapters/ch1.md"), false);
+      assert.strictEqual(live.shouldIgnoreLiveWatchPath("references.bib"), false);
+      assert.strictEqual(live.shouldIgnoreLiveWatchPath("metadata.yml"), false);
+      assert.strictEqual(live.shouldIgnoreLiveWatchPath("images/fig1.png"), false);
+      assert.strictEqual(live.shouldIgnoreLiveWatchPath("Document.docx"), true);
+      assert.strictEqual(live.shouldIgnoreLiveWatchPath("Document.pdf"), true);
+      assert.strictEqual(live.shouldIgnoreLiveWatchPath("Laporan.docx"), true);
+      assert.strictEqual(live.shouldIgnoreLiveWatchPath(".git/index"), true);
+      assert.strictEqual(live.shouldIgnoreLiveWatchPath("chapters/ch1.md.swp"), true);
+      assert.strictEqual(live.shouldIgnoreLiveWatchPath("chapters/ch1.md~"), true);
+      assert.strictEqual(live.shouldIgnoreLiveWatchPath("nyerast-wordcraft-edits-20261230-120000.docx"), true);
+    });
+
+    await check("scheduler debounces rapid saves and enforces single-flight coalescing", async () => {
+      let active = 0;
+      let maxActive = 0;
+      const runs = [];
+      let releaseFirst = null;
+      const firstStarted = new Promise((resolve) => {
+        const scheduler = live.createSingleFlightScheduler({
+          debounceMs: 25,
+          runFn: async (files) => {
+            active += 1;
+            maxActive = Math.max(maxActive, active);
+            runs.push(files.slice().sort());
+            if (runs.length === 1) {
+              resolve(scheduler);
+              await new Promise((r) => { releaseFirst = r; });
+            } else {
+              await new Promise((r) => setTimeout(r, 15));
+            }
+            active -= 1;
+          }
+        });
+        scheduler.trigger("chapters/ch1.md");
+        scheduler.trigger("chapters/ch2.md");
+        scheduler.trigger("chapters/ch1.md");
+        scheduler.trigger("Document.docx");
+      });
+
+      const scheduler = await firstStarted;
+      assert.strictEqual(runs.length, 1);
+      assert.deepStrictEqual(runs[0], ["chapters/ch1.md", "chapters/ch2.md"]);
+
+      scheduler.trigger("references.bib");
+      scheduler.trigger("chapters/ch3.md");
+      scheduler.trigger("references.bib");
+      assert.strictEqual(runs.length, 1, "must never run two builds concurrently");
+
+      releaseFirst();
+      await scheduler.waitIdle();
+      assert.strictEqual(maxActive, 1, "max concurrent builds must stay 1");
+      assert.strictEqual(runs.length, 2, "saves during build must coalesce into exactly one follow-up");
+      assert.deepStrictEqual(runs[1], ["chapters/ch3.md", "references.bib"]);
+      await scheduler.dispose();
+    });
+
+    await check("patch-to-tool mapper preserves formatted bibliography runs and falls back on unsupported formatting", () => {
+      const bibPatch = {
+        type: "insertParagraph",
+        nextIndex: 4,
+        after: "References",
+        style: "Bibliography",
+        runs: [
+          { text: "Knuth, D. E. (1984). " },
+          { text: "The TeXbook", italic: true },
+          { text: ". Addison-Wesley." }
+        ]
+      };
+      const plan = live.planPatchOperations([bibPatch], { docId: 10 });
+      assert.strictEqual(plan.ok, true);
+      assert.strictEqual(plan.operations.length, 2);
+      assert.deepStrictEqual(plan.operations[0], {
+        tool: "select_text",
+        args: { text: "References", occurrence: 1, doc: 10 }
+      });
+      assert.strictEqual(plan.operations[1].tool, "batch");
+      const cmds = plan.operations[1].args.commands;
+      assert.deepStrictEqual(cmds.slice(0, 3), [
+        { command: "select.collapse", params: { end: true } },
+        { command: "text.newParagraph", params: {} },
+        { command: "para.style", params: { style: "Bibliography" } }
+      ]);
+      const italicIdx = cmds.findIndex((c) => c.command === "format.set" && c.params.props.italic === true);
+      assert.ok(italicIdx !== -1, "bibliography title must emit format.set italic:true");
+      assert.deepStrictEqual(cmds[italicIdx + 1], { command: "text.insert", params: { text: "The TeXbook" } });
+      assert.deepStrictEqual(cmds[italicIdx + 2], { command: "format.resetChar", params: {} });
+
+      const richPlan = live.planPatchOperations([{
+        type: "replaceParagraph",
+        prevIndex: 1,
+        nextIndex: 1,
+        find: "Old paragraph",
+        style: "BodyText",
+        runs: [
+          { text: "Code", style: "VerbatimChar" },
+          { text: " bold ", bold: true, underline: "double", strike: true },
+          { text: "2", vertAlign: "superscript", smallCaps: true, caps: false }
+        ]
+      }], { docId: 11 });
+      assert.strictEqual(richPlan.ok, true);
+      const richCmds = richPlan.operations[1].args.commands;
+      assert.ok(richCmds.some((c) => c.command === "format.charStyle" && c.params.style === "VerbatimChar"));
+      assert.ok(richCmds.some((c) => c.command === "format.set" && c.params.props.underline === "double" && c.params.props.strike === true));
+      assert.ok(richCmds.some((c) => c.command === "format.set" && c.params.props.vertAlign === "superscript" && c.params.props.smallCaps === true));
+
+      assert.strictEqual(
+        live.planPatchOperations([{
+          type: "replaceParagraph",
+          prevIndex: 1,
+          nextIndex: 1,
+          find: "Old",
+          style: null,
+          runs: [{ text: "Red", color: "FF0000" }]
+        }]).ok,
+        false,
+        "unsupported run property must fall back to reload"
+      );
+      assert.strictEqual(
+        live.planPatchOperations([{
+          type: "replaceParagraph",
+          prevIndex: 1,
+          nextIndex: 1,
+          find: "Old",
+          style: null,
+          runs: [{ text: "Weird", underline: "dottedHeavy" }]
+        }]).ok,
+        false,
+        "unsupported underline variant must fall back to reload"
+      );
+      assert.strictEqual(
+        live.planPatchOperations([{
+          type: "deleteParagraph",
+          prevIndex: 0,
+          find: "First block"
+        }]).ok,
+        false,
+        "deleting block 0 must fall back to reload"
+      );
+      assert.strictEqual(
+        live.planPatchOperations([{
+          type: "deleteParagraph",
+          prevIndex: 1,
+          find: "After table"
+        }], { prevBlocks: [{ kind: "table" }, { kind: "paragraph" }] }).ok,
+        false,
+        "deleting paragraph directly after table must fall back to reload"
+      );
+    });
+
+    await check("live session applies formatted bibliography patch and falls back to reload on tool failure or --reload-only", async () => {
+      const projDir = makeProjectFixture(tmpDir, "proj-bib-patch");
+      const baseBlocks = [
+        paraXml("Introduction", "Heading1"),
+        paraXml("Body paragraph stays steady."),
+        paraXml("References", "Heading1")
+      ];
+      const withBibBlocks = baseBlocks.concat([
+        paraXml([
+          runXml("Knuth, D. E. (1984). "),
+          runXml("The TeXbook", "<w:i/>"),
+          runXml(". Addison-Wesley.")
+        ], "Bibliography")
+      ]);
+      const withEditedBody = withBibBlocks.slice();
+      withEditedBody[1] = paraXml("Body paragraph updated smoothly.");
+
+      let stageBytes = buildDocxBytes(baseBlocks);
+      const env = createFakeWordcraftEnvironment();
+      const watchReg = createFakeWatcherRegistry();
+      let launchCount = 0;
+
+      const session = await live.startLiveSession({
+        targetArg: projDir,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "state-bib.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watchFn: watchReg.watchFn,
+        buildDocxFn: async (_dir, opts) => {
+          assert.strictEqual(opts.skipPageNumbers, true, "default live builds must skip page numbers");
+          fs.writeFileSync(opts.outputPath, stageBytes);
+        },
+        startWordcraftSessionFn: async (opts) => {
+          launchCount += 1;
+          return env.startWordcraftSessionFn(opts);
+        },
+        log: () => {},
+        warn: () => {}
+      });
+
+      assert.strictEqual(launchCount, 1);
+      const initialDocId = session.getActiveDocId();
+      assert.strictEqual(initialDocId, 10);
+
+      stageBytes = buildDocxBytes(withBibBlocks);
+      const patchRes = await session.syncOnce(["references.bib"]);
+      assert.strictEqual(patchRes.action, "patch");
+      assert.strictEqual(session.getActiveDocId(), initialDocId, "granular patch must keep existing staging doc");
+      const liveDoc = env.docs.find((d) => d.id === initialDocId);
+      const italicRun = liveDoc.appliedRuns.find((r) => r.text === "The TeXbook");
+      assert.ok(italicRun && italicRun.italic === true, "bibliography title must keep italic formatting");
+      assert.strictEqual(italicRun.paraStyle, "Bibliography");
+
+      env.setFailBatchOnCommand("para.style");
+      const brokenPatchBlocks = withBibBlocks.concat([paraXml("Another paragraph.", "BodyText")]);
+      stageBytes = buildDocxBytes(brokenPatchBlocks);
+      const fallbackRes = await session.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(fallbackRes.action, "reload", "batch failure must fall back to full revision reload");
+      assert.notStrictEqual(session.getActiveDocId(), initialDocId);
+      assert.strictEqual(env.docs.some((d) => d.id === initialDocId), false, "old staging doc must be force-closed after reload");
+
+      env.setFailBatchOnCommand(null);
+      await session.close();
+      assert.strictEqual(env.isAppStopped(), true, "owned WordCraft with no user docs must stop cleanly");
+
+      const reloadEnv = createFakeWordcraftEnvironment();
+      stageBytes = buildDocxBytes(baseBlocks);
+      const reloadSession = await live.startLiveSession({
+        targetArg: projDir,
+        reloadOnly: true,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "state-reload-only.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, stageBytes); },
+        startWordcraftSessionFn: reloadEnv.startWordcraftSessionFn,
+        log: () => {},
+        warn: () => {}
+      });
+      stageBytes = buildDocxBytes(withEditedBody);
+      const roRes = await reloadSession.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(roRes.action, "reload", "--reload-only must always reload revisions");
+      assert.strictEqual(reloadEnv.calls.some((c) => c.tool === "type_text" || c.tool === "batch"), false);
+      await reloadSession.close();
+    });
+
+    await check("instance reuse detects running controllable WordCraft and never launches a second instance", async () => {
+      const projDir = makeProjectFixture(tmpDir, "proj-reuse");
+      const stateFile = path.join(tmpDir, "reuse-state.json");
+      live.writeInstanceState(stateFile, { host: "127.0.0.1", port: 7981, pid: 9999, launchedByNyerast: false });
+
+      const env = createFakeWordcraftEnvironment({
+        initialDocs: [{ id: 1, path: "/home/user/thesis-notes.docx", dirty: true, active: true }]
+      });
+      let launches = 0;
+      const session = await live.startLiveSession({
+        targetArg: projDir,
+        skipInstallCheck: true,
+        stateFile,
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [{ pid: 9999, args: "wordcraft --control 7981", controlPort: 7981 }],
+        probeFn: async (_host, port) => port === 7981,
+        connectWordcraftFn: env.connectWordcraftFn,
+        startWordcraftSessionFn: async (opts) => {
+          launches += 1;
+          return env.startWordcraftSessionFn(opts);
+        },
+        watch: false,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml("Reused")])); },
+        log: () => {},
+        warn: () => {}
+      });
+
+      assert.strictEqual(launches, 0, "must NEVER launch a second WordCraft instance when reusing");
+      assert.strictEqual(session.reused, true);
+      assert.strictEqual(session.ownedApp, false);
+      assert.strictEqual(session.port, 7981);
+      await session.close();
+      assert.strictEqual(env.isAppStopped(), false, "must NEVER stop a reused WordCraft instance");
+      assert.strictEqual(env.docs.some((d) => d.id === 1), true, "user document must remain untouched");
+      assert.strictEqual(env.docs.some((d) => d.id === 10), false, "session staging document must be closed");
+
+      const ckDir = path.join(tmpDir, "wc-config-dir");
+      fs.mkdirSync(ckDir, { recursive: true });
+      fs.writeFileSync(path.join(ckDir, "control-key.local-8123"), "DO_NOT_READ", "utf8");
+      assert.deepStrictEqual(
+        live.listControlKeyPorts({ wordcraftConfigDirs: [ckDir] }),
+        [{ host: "127.0.0.1", port: 8123, source: "control-key" }]
+      );
+
+      const posixParsed = live.parsePosixProcessList(
+        "  100 /usr/bin/wordcraft-cli mcp --connect 127.0.0.1:7981\n  200 /usr/bin/wordcraft --control 7981\n  300 wordcraft\n",
+        "wordcraft",
+        999
+      );
+      assert.deepStrictEqual(posixParsed, [
+        { pid: 200, args: "/usr/bin/wordcraft --control 7981", controlPort: 7981 },
+        { pid: 300, args: "wordcraft", controlPort: null }
+      ]);
+
+      const winParsed = live.parseWindowsProcessList(
+        "400\twordcraft-cli.exe\twordcraft-cli.exe mcp\r\n500\twordcraft.exe\t\"C:\\Program Files\\WordCraft\\wordcraft.exe\" --control=8899\r\n",
+        "wordcraft.exe",
+        999
+      );
+      assert.deepStrictEqual(winParsed, [
+        { pid: 500, args: "\"C:\\Program Files\\WordCraft\\wordcraft.exe\" --control=8899", controlPort: 8899 }
+      ]);
+
+      let orphanLaunches = 0;
+      await assert.rejects(
+        () => live.acquireWordcraftConnection({
+          skipInstallCheck: true,
+          stateFile: path.join(tmpDir, "empty-state.json"),
+          wordcraftConfigDirs: [],
+          listProcessesFn: () => [{ pid: 7777, args: "/usr/bin/wordcraft", controlPort: null }],
+          probeFn: async () => false,
+          startWordcraftSessionFn: async () => { orphanLaunches += 1; }
+        }),
+        (err) => err.code === "WORDCRAFT_ALREADY_RUNNING" && /will not launch a second WordCraft window/i.test(err.message)
+      );
+      assert.strictEqual(orphanLaunches, 0, "must refuse to spawn a second WordCraft window when uncontrollable instance is running");
+    });
+
+    await check("outdated WordCraft (< 0.19.0) and missing WordCraft fail with clear messages", async () => {
+      const projDir = makeProjectFixture(tmpDir, "proj-version");
+      await assert.rejects(
+        () => live.startLiveSession({
+          targetArg: projDir,
+          stateFile: path.join(tmpDir, "ver-state.json"),
+          wordcraftConfigDirs: [],
+          listProcessesFn: () => [],
+          execFn: () => ({ error: Object.assign(new Error("ENOENT"), { code: "ENOENT" }) }),
+          watch: false,
+          buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml("Doc")])); },
+          log: () => {},
+          warn: () => {}
+        }),
+        (err) => err.code === "WORDCRAFT_NOT_FOUND" && /wordcraft/i.test(err.message) && /nyerast build/i.test(err.message)
+      );
+
+      let oldLaunches = 0;
+      const oldErr = Object.assign(new Error("WordCraft version 0.18.5 is below minimum 0.19.0."), {
+        code: "WORDCRAFT_CAPABILITY_ERROR"
+      });
+      await assert.rejects(
+        () => live.acquireWordcraftConnection({
+          skipInstallCheck: true,
+          port: 7985,
+          stateFile: path.join(tmpDir, "ver-old-state.json"),
+          wordcraftConfigDirs: [],
+          listProcessesFn: () => [],
+          probeFn: async () => true,
+          connectWordcraftFn: async () => { throw oldErr; },
+          startWordcraftSessionFn: async () => { oldLaunches += 1; }
+        }),
+        (err) => err.code === "WORDCRAFT_CAPABILITY_ERROR" && /0\.18\.5/.test(err.message) && /0\.19\.0/.test(err.message)
+      );
+      assert.strictEqual(oldLaunches, 0, "version mismatch on connect must NOT fall through to launching another instance");
+    });
+
+    await check("reload sequence verifies new revision active before closing previous staging doc and never touches user docs", async () => {
+      const projDir = makeProjectFixture(tmpDir, "proj-reload-order");
+      const userDocs = [
+        { id: 1, path: "/home/user/chapter-draft.docx", dirty: true, active: true },
+        { id: 2, path: "/home/user/advisor-comments.docx", dirty: false, active: false }
+      ];
+      const env = createFakeWordcraftEnvironment({
+        initialDocs: userDocs,
+        openLeavesInactive: true
+      });
+
+      let revText = "Revision one text.";
+      const session = await live.startLiveSession({
+        targetArg: projDir,
+        reloadOnly: true,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "order-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml(revText)])); },
+        startWordcraftSessionFn: env.startWordcraftSessionFn,
+        log: () => {},
+        warn: () => {}
+      });
+
+      const firstId = session.getActiveDocId();
+      assert.strictEqual(firstId, 10);
+      assert.strictEqual(env.docs.find((d) => d.id === firstId).active, true, "view.switchWindows must activate new revision");
+
+      env.calls.length = 0;
+      revText = "Revision two text.";
+      const res = await session.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(res.action, "reload");
+      const secondId = session.getActiveDocId();
+      assert.strictEqual(secondId, 11);
+
+      const openIdx = env.calls.findIndex((c) => c.tool === "open_document");
+      const switchIdx = env.calls.findIndex((c) => c.tool === "execute" && c.args.command === "view.switchWindows" && c.args.params.id === secondId);
+      const closeIdx = env.calls.findIndex((c) => c.tool === "execute" && c.args.command === "file.closeDocument");
+      assert.ok(openIdx !== -1 && switchIdx > openIdx && closeIdx > switchIdx, "open -> activate/verify -> close previous ordering must hold");
+      assert.deepStrictEqual(env.calls[closeIdx].args.params, { id: firstId, force: true });
+
+      const closeCalls = env.calls.filter((c) => c.tool === "execute" && c.args.command === "file.closeDocument");
+      assert.strictEqual(closeCalls.every((c) => c.args.params.id !== 1 && c.args.params.id !== 2), true, "user documents must NEVER be closed");
+
+      await session.close();
+      assert.strictEqual(env.docs.some((d) => d.id === 1), true);
+      assert.strictEqual(env.docs.some((d) => d.id === 2), true);
+      assert.strictEqual(env.docs.some((d) => d.id === secondId), false, "staging doc must be closed on exit");
+      assert.strictEqual(env.isAppStopped(), false, "owned WordCraft must stay open when user documents are open");
+    });
+
+    await check("recovery/backstage page blocks session cleanly without ever clicking Restore or Discard", async () => {
+      const projDir = makeProjectFixture(tmpDir, "proj-recovery");
+
+      const backstageEnv = createFakeWordcraftEnvironment({
+        uiState: { tab: "File", backstagePage: "recover" },
+        recoveryState: { enabled: true, busy: false, documents: [{ id: "rec-1", title: "Unsaved" }], error: null }
+      });
+      await assert.rejects(
+        () => live.startLiveSession({
+          targetArg: projDir,
+          skipInstallCheck: true,
+          stateFile: path.join(tmpDir, "rec-state-1.json"),
+          wordcraftConfigDirs: [],
+          listProcessesFn: () => [],
+          probeFn: async () => false,
+          watch: false,
+          buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml("Doc")])); },
+          startWordcraftSessionFn: backstageEnv.startWordcraftSessionFn,
+          log: () => {},
+          warn: () => {}
+        }),
+        (err) => err.code === "WORDCRAFT_RECOVERY_BLOCKED" && /Continue without restoring/i.test(err.message)
+      );
+      assert.strictEqual(backstageEnv.calls.some((c) => c.tool === "click" || c.tool === "key"), false);
+      assert.strictEqual(backstageEnv.calls.some((c) => c.tool === "open_document"), false);
+      assert.strictEqual(backstageEnv.isAppStopped(), false, "WordCraft stays open so user can click Continue without restoring");
+
+      const emptyPagesEnv = createFakeWordcraftEnvironment({
+        uiState: { tab: "Home", pages: [] },
+        recoveryState: { enabled: true, busy: false, documents: [{ id: "rec-2" }], error: null }
+      });
+      await assert.rejects(
+        () => live.startLiveSession({
+          targetArg: projDir,
+          skipInstallCheck: true,
+          stateFile: path.join(tmpDir, "rec-state-2.json"),
+          wordcraftConfigDirs: [],
+          listProcessesFn: () => [],
+          probeFn: async () => false,
+          watch: false,
+          buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml("Doc")])); },
+          startWordcraftSessionFn: emptyPagesEnv.startWordcraftSessionFn,
+          log: () => {},
+          warn: () => {}
+        }),
+        (err) => err.code === "WORDCRAFT_RECOVERY_BLOCKED" && /Continue without restoring/i.test(err.message)
+      );
+
+      const cleanStartEnv = createFakeWordcraftEnvironment({
+        uiState: { tab: "File" },
+        recoveryState: { enabled: true, busy: false, documents: [], error: null },
+        clearBackstageOnOpen: true
+      });
+      const cleanSession = await live.startLiveSession({
+        targetArg: projDir,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "rec-state-3.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml("Doc")])); },
+        startWordcraftSessionFn: cleanStartEnv.startWordcraftSessionFn,
+        log: () => {},
+        warn: () => {}
+      });
+      assert.strictEqual(cleanSession.getActiveDocId(), 10);
+      await cleanSession.close();
+    });
+
+    await check("dirty buffer detection warns and supports keep, save-copy, discard, and safe shutdown", async () => {
+      const projDir = makeProjectFixture(tmpDir, "proj-dirty");
+      const env = createFakeWordcraftEnvironment();
+      const warnings = [];
+      let choice = "keep";
+      let text = "Initial paragraph.";
+
+      const session = await live.startLiveSession({
+        targetArg: projDir,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "dirty-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml(text)])); },
+        startWordcraftSessionFn: env.startWordcraftSessionFn,
+        onDirtyBuffer: async () => choice,
+        log: () => {},
+        warn: (m) => warnings.push(m)
+      });
+
+      const docId1 = session.getActiveDocId();
+      env.simulateUserEdit(docId1, "User typed directly inside WordCraft!");
+      text = "Updated from Markdown.";
+      const keepRes = await session.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(keepRes.action, "paused-dirty");
+      assert.strictEqual(session.isPausedForDirtyBuffer(), true);
+      assert.strictEqual(env.docs.some((d) => d.id === docId1), true, "keep must NEVER close user-edited preview");
+      assert.ok(warnings.some((w) => /Markdown is the source of truth/i.test(w) && /preview only/i.test(w)));
+
+      env.simulateUserClosesDoc(docId1);
+      text = "Fresh Markdown after user closed tab.";
+      const resumed = await session.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(resumed.action, "reload");
+      assert.strictEqual(session.isPausedForDirtyBuffer(), false);
+      const docId2 = session.getActiveDocId();
+
+      text = "Patched by Nyerast.";
+      const patched = await session.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(patched.action, "patch");
+      assert.strictEqual(env.docs.find((d) => d.id === docId2).dirty, true);
+
+      env.simulateUserEdit(docId2, "User edited AFTER a Nyerast patch!");
+      choice = "save-copy";
+      text = "Markdown reload after rescue copy.";
+      const rescueEvents = [];
+      let savedRescuePath = null;
+      const origSave = env.client.saveDocument;
+      env.client.saveDocument = async (opts) => {
+        savedRescuePath = opts.path;
+        rescueEvents.push(opts.path);
+        return origSave(opts);
+      };
+      const saveRes = await session.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(saveRes.action, "reload");
+      assert.strictEqual(rescueEvents.length, 1);
+      assert.ok(savedRescuePath && fs.existsSync(savedRescuePath), "rescue copy must exist on disk");
+      assert.strictEqual(env.docs.some((d) => d.id === docId2), false, "old doc closed only after rescue copy verified");
+
+      const docId3 = session.getActiveDocId();
+      env.simulateUserEdit(docId3, "User edit to discard explicitly.");
+      choice = "discard";
+      text = "Markdown reload after explicit discard.";
+      const discRes = await session.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(discRes.action, "reload");
+      assert.strictEqual(env.docs.some((d) => d.id === docId3), false);
+
+      const docId4 = session.getActiveDocId();
+      env.simulateUserEdit(docId4, "User edit right before Ctrl+C");
+      const closeRes = await session.close({ reason: "SIGINT" });
+      assert.strictEqual(closeRes.preservedUserEdits, true);
+      assert.strictEqual(env.docs.some((d) => d.id === docId4), true, "Ctrl+C must NOT silently discard unrescued user edit");
+      assert.strictEqual(env.isAppStopped(), false, "WordCraft stays open to protect unrescued user edit");
+    });
+
+    await check("signals, startup failure, WordCraft mid-session close, and invalid Markdown clean up safely", async () => {
+      const projDir = makeProjectFixture(tmpDir, "proj-lifecycle");
+      const sigEnv = createFakeWordcraftEnvironment();
+      const fakeProcess = new EventEmitter();
+      let signalResolve = null;
+      const signalPromise = new Promise((resolve) => { signalResolve = resolve; });
+      let text = "Signal test initial.";
+
+      const sigSession = await live.startLiveSession({
+        targetArg: projDir,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "sig-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        registerSignals: true,
+        signalTarget: fakeProcess,
+        onSignal: (sig, code) => { signalResolve({ sig, code }); },
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml(text)])); },
+        startWordcraftSessionFn: sigEnv.startWordcraftSessionFn,
+        log: () => {},
+        warn: () => {}
+      });
+
+      text = "Signal test patched by Nyerast.";
+      await sigSession.syncOnce(["chapters/ch1.md"]);
+      const patchedId = sigSession.getActiveDocId();
+      assert.strictEqual(sigEnv.docs.find((d) => d.id === patchedId).dirty, true);
+      const sigStagingDir = sigSession.staging.dir;
+
+      fakeProcess.emit("SIGINT");
+      const signalExit = await signalPromise;
+      await sigSession.ended;
+      assert.deepStrictEqual(signalExit, { sig: "SIGINT", code: 130 });
+      assert.strictEqual(sigEnv.docs.some((d) => d.id === patchedId), false, "Nyerast-patched dirty staging doc must close on SIGINT");
+      assert.strictEqual(sigEnv.isAppStopped(), true, "owned WordCraft must stop cleanly on SIGINT");
+      assert.strictEqual(fs.existsSync(sigStagingDir), false, "staging dir must be cleaned up");
+
+      const termEnv = createFakeWordcraftEnvironment();
+      const fakeTermProcess = new EventEmitter();
+      let termResolve = null;
+      const termPromise = new Promise((resolve) => { termResolve = resolve; });
+      const termSession = await live.startLiveSession({
+        targetArg: projDir,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "term-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        registerSignals: true,
+        signalTarget: fakeTermProcess,
+        onSignal: (sig, code) => { termResolve({ sig, code }); },
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml("Term test")])); },
+        startWordcraftSessionFn: termEnv.startWordcraftSessionFn,
+        log: () => {},
+        warn: () => {}
+      });
+      const termDocId = termSession.getActiveDocId();
+      fakeTermProcess.emit("SIGTERM");
+      assert.deepStrictEqual(await termPromise, { sig: "SIGTERM", code: 143 });
+      await termSession.ended;
+      assert.strictEqual(termEnv.docs.some((d) => d.id === termDocId), false, "staging doc must close on SIGTERM");
+      assert.strictEqual(termEnv.isAppStopped(), true, "owned WordCraft must stop cleanly on SIGTERM");
+
+      const startupFailEnv = createFakeWordcraftEnvironment();
+      await assert.rejects(
+        () => live.startLiveSession({
+          targetArg: projDir,
+          skipInstallCheck: true,
+          stateFile: path.join(tmpDir, "watch-fail-state.json"),
+          wordcraftConfigDirs: [],
+          listProcessesFn: () => [],
+          probeFn: async () => false,
+          watchFn: () => { throw new Error("EMFILE: too many open files"); },
+          buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml("Watch fail")])); },
+          startWordcraftSessionFn: startupFailEnv.startWordcraftSessionFn,
+          log: () => {},
+          warn: () => {}
+        }),
+        (err) => err.code === "LIVE_WATCH_FAILED"
+      );
+      assert.strictEqual(startupFailEnv.docs.some((d) => d.id === 10), false, "startup watch failure must close opened staging doc");
+      assert.strictEqual(startupFailEnv.isAppStopped(), true, "startup watch failure must stop owned WordCraft");
+
+      const reusedMidEnv = createFakeWordcraftEnvironment();
+      const reusedMidSession = await live.startLiveSession({
+        targetArg: projDir,
+        connect: { host: "127.0.0.1", port: 7981 },
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "reused-mid-state.json"),
+        watch: false,
+        connectWordcraftFn: reusedMidEnv.connectWordcraftFn,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml("Reused mid")])); },
+        log: () => {},
+        warn: () => {}
+      });
+      reusedMidEnv.simulateClientDisconnect(new Error("WordCraft closed"));
+      const reusedMidEnd = await reusedMidSession.ended;
+      assert.strictEqual(reusedMidEnd.wordcraftClosed, true, "reused WordCraft disconnect must end session cleanly");
+
+      const midCloseEnv = createFakeWordcraftEnvironment();
+      const midWatch = createFakeWatcherRegistry();
+      const midSession = await live.startLiveSession({
+        targetArg: projDir,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "mid-close-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watchFn: midWatch.watchFn,
+        buildDocxFn: async (_dir, opts) => { fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml("Mid close")])); },
+        startWordcraftSessionFn: midCloseEnv.startWordcraftSessionFn,
+        log: () => {},
+        warn: () => {}
+      });
+      const midStagingDir = midSession.staging.dir;
+      midCloseEnv.simulateAppExit({ exitCode: 0, exitSignal: null });
+      const midEnd = await midSession.ended;
+      assert.strictEqual(midEnd.wordcraftClosed, true);
+      assert.strictEqual(midWatch.watchers.every((w) => w.closed), true, "watchers must close when WordCraft exits mid-session");
+      assert.strictEqual(fs.existsSync(midStagingDir), false, "staging dir must clean up when WordCraft exits mid-session");
+
+      let launchOnBadMd = 0;
+      await assert.rejects(
+        () => live.startLiveSession({
+          targetArg: projDir,
+          skipInstallCheck: true,
+          stateFile: path.join(tmpDir, "bad-md-state.json"),
+          wordcraftConfigDirs: [],
+          listProcessesFn: () => [],
+          probeFn: async () => false,
+          watch: false,
+          buildDocxFn: async () => { throw new Error("pandoc exited with code 65: invalid YAML metadata"); },
+          startWordcraftSessionFn: async () => { launchOnBadMd += 1; },
+          log: () => {},
+          warn: () => {}
+        }),
+        (err) => err.code === "LIVE_BUILD_FAILED" && /invalid YAML metadata/.test(err.message)
+      );
+      assert.strictEqual(launchOnBadMd, 0, "initial invalid Markdown must fail before launching WordCraft");
+
+      const recoverEnv = createFakeWordcraftEnvironment();
+      let failBuild = false;
+      let mdText = "Valid initial prose.";
+      const recoverSession = await live.startLiveSession({
+        targetArg: projDir,
+        skipInstallCheck: true,
+        stateFile: path.join(tmpDir, "bad-mid-state.json"),
+        wordcraftConfigDirs: [],
+        listProcessesFn: () => [],
+        probeFn: async () => false,
+        watch: false,
+        buildDocxFn: async (_dir, opts) => {
+          if (failBuild) throw new Error("pandoc exited with code 64: malformed markdown");
+          fs.writeFileSync(opts.outputPath, buildDocxBytes([paraXml(mdText)]));
+        },
+        startWordcraftSessionFn: recoverEnv.startWordcraftSessionFn,
+        log: () => {},
+        warn: () => {}
+      });
+      const prevDocId = recoverSession.getActiveDocId();
+      failBuild = true;
+      const errCycle = await recoverSession.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(errCycle.action, "build-error");
+      assert.strictEqual(recoverSession.getActiveDocId(), prevDocId, "failed rebuild must keep previous preview active");
+      assert.strictEqual(recoverSession.staging.pendingPaths().length, 0, "failed staging file must be discarded");
+
+      failBuild = false;
+      mdText = "Fixed valid prose.";
+      const okCycle = await recoverSession.syncOnce(["chapters/ch1.md"]);
+      assert.strictEqual(okCycle.action, "patch");
+      await recoverSession.close();
+    });
+
+    console.log("\nAll " + passed + " live preview tests passed!");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+runTests().catch((err) => {
+  console.error("\nLive preview test suite FAILED:", err && err.stack ? err.stack : err);
+  process.exit(1);
+});

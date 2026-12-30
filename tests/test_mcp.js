@@ -208,8 +208,22 @@ async function runMcpTest() {
   assert.ok(resList.result.resources.length >= 4);
   const resUris = resList.result.resources.map((r) => r.uri);
   assert.ok(resUris.includes("nyerast://docs/preset-guide"), "resources/list must include nyerast://docs/preset-guide");
+  assert.ok(resUris.includes("nyerast://docs/live"), "resources/list must include nyerast://docs/live");
   assert.strictEqual(resUris.includes("nyerast://docs/campus-guide"), false, "resources/list must omit legacy campus-guide");
   console.log("  ✔ [OK] resources/list returned " + resList.result.resources.length + " resources");
+
+  send({
+    jsonrpc: "2.0",
+    id: 193,
+    method: "resources/read",
+    params: { uri: "nyerast://docs/live" }
+  });
+  const liveDocRes = await waitForResponse(193);
+  assert.match(liveDocRes.result.contents[0].text, /Experimental/i);
+  assert.match(liveDocRes.result.contents[0].text, /Markdown is the source of truth/i);
+  assert.match(liveDocRes.result.contents[0].text, /preview only/i);
+  assert.match(liveDocRes.result.contents[0].text, /nyerast build/i);
+  console.log("  ✔ [OK] resources/read nyerast://docs/live returned live preview guide");
 
   send({
     jsonrpc: "2.0",

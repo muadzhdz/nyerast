@@ -40,6 +40,9 @@ jobs:
       - name: Run WordCraft MCP Client Tests
         run: node tests/test_wordcraft.js
 
+      - name: Run Live Preview Tests
+        run: node tests/test_live.js
+
       - name: Run Python Unit Tests
         run: python3 scripts/test_scripts.py
 
@@ -72,7 +75,7 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
       - name: Run full suite in the flake environment
-        run: nix develop --command bash -lc './tests/test.sh && node tests/test_engine.js && node tests/test_docx_diff.js && node tests/test_wordcraft.js && node tests/test_mcp.js && ./examples/build_examples.sh'
+        run: nix develop --command bash -lc './tests/test.sh && node tests/test_engine.js && node tests/test_docx_diff.js && node tests/test_wordcraft.js && node tests/test_live.js && node tests/test_mcp.js && ./examples/build_examples.sh'
 
   windows-parity:
     runs-on: windows-latest
@@ -95,11 +98,13 @@ jobs:
           node --check lib/build.js
           node --check lib/docx-diff.js
           node --check lib/wordcraft.js
+          node --check lib/live.js
           node --check lib/preset.js
           node --check lib/mcp.js
           node tests/test_engine.js
           node tests/test_docx_diff.js
           node tests/test_wordcraft.js
+          node tests/test_live.js
           python scripts/test_scripts.py
       - name: Test Nyerast CLI commands on Windows
         shell: pwsh
@@ -146,6 +151,8 @@ jobs:
         run: node tests/test_docx_diff.js
       - name: Run WordCraft MCP Client Tests
         run: node tests/test_wordcraft.js
+      - name: Run Live Preview Tests
+        run: node tests/test_live.js
       - name: Run Python Unit Tests
         run: python3 scripts/test_scripts.py
       - name: Run MCP integration tests

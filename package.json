@@ -32,6 +32,7 @@
     "test:engine": "node tests/test_engine.js",
     "test:docx-diff": "node tests/test_docx_diff.js",
     "test:wordcraft": "node tests/test_wordcraft.js",
+    "test:live": "node tests/test_live.js",
     "test:mcp": "node tests/test_mcp.js",
     "mcp": "node bin/mcp-server.js",
     "doctor": "node bin/nyerast.js doctor",
