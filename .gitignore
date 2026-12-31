@@ -23,3 +23,5 @@ history-*.md
 *.tmp
 dist/
 .cache/
+
+!site/**/*.html
