@@ -1,0 +1,233 @@
+"use strict";
+
+const root = document.documentElement;
+const toggle = document.querySelector("[data-theme-toggle]");
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const currentTheme = () => root.dataset.theme || (systemDark.matches ? "dark" : "light");
+const syncToggle = () => {
+  if (toggle) toggle.setAttribute("aria-pressed", String(currentTheme() === "dark"));
+};
+syncToggle();
+systemDark.addEventListener("change", syncToggle);
+window.addEventListener("storage", (e) => {
+  if (e.key !== "nyerast-theme") return;
+  if (e.newValue === "dark" || e.newValue === "light") {
+    root.dataset.theme = e.newValue;
+  } else {
+    delete root.dataset.theme;
+  }
+  syncToggle();
+});
+if (toggle) {
+  toggle.addEventListener("click", () => {
+    const next = currentTheme() === "dark" ? "light" : "dark";
+    root.dataset.theme = next;
+    try { localStorage.setItem("nyerast-theme", next); } catch {}
+    syncToggle();
+  });
+}
+
+const overlay = document.querySelector("[data-search]");
+const input = document.querySelector("[data-search-input]");
+const results = document.querySelector("[data-search-results]");
+const closeBtn = document.querySelector("[data-search-close]");
+const iconLink = document.querySelector('link[rel="icon"]');
+const base = iconLink ? iconLink.getAttribute("href").replace("assets/nyerast-icon.svg", "") : "";
+let index = null;
+let lastFocus = null;
+
+const closeSearch = () => {
+  if (!overlay || overlay.hidden) return;
+  overlay.hidden = true;
+  if (lastFocus && typeof lastFocus.focus === "function") lastFocus.focus();
+  lastFocus = null;
+};
+
+const renderResults = (q) => {
+  if (!results) return;
+  const query = q.toLowerCase();
+  const hits = (index || []).filter((item) =>
+    !query || (item.title + " " + item.text).toLowerCase().includes(query)
+  ).slice(0, 12);
+  results.textContent = "";
+  if (!hits.length) {
+    const empty = document.createElement("li");
+    empty.className = "search-empty";
+    empty.textContent = "No results";
+    results.appendChild(empty);
+    return;
+  }
+  hits.forEach((item) => {
+    const li = document.createElement("li");
+    const a = document.createElement("a");
+    a.href = base + item.url;
+    a.textContent = item.title;
+    a.addEventListener("click", () => {
+      overlay.hidden = true;
+      lastFocus = null;
+    });
+    li.appendChild(a);
+    results.appendChild(li);
+  });
+};
+
+const openSearch = async () => {
+  if (!overlay || !input) return;
+  if (overlay.hidden) {
+    lastFocus = document.activeElement;
+    overlay.hidden = false;
+  }
+  input.focus();
+  input.select();
+  if (!index) {
+    try { index = await (await fetch(base + "docs/search-index.json")).json(); } catch { index = []; }
+  }
+  renderResults(input.value.trim());
+};
+
+if (overlay && input) {
+  document.querySelector("[data-search-open]")?.addEventListener("click", openSearch);
+  closeBtn?.addEventListener("click", closeSearch);
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if (overlay.hidden) openSearch(); else closeSearch();
+    }
+    if (e.key === "Escape" && !overlay.hidden) closeSearch();
+  });
+  overlay.addEventListener("keydown", (e) => {
+    const focusables = [input, ...(results ? results.querySelectorAll("a") : [])];
+    if (!focusables.length) return;
+    const idx = focusables.indexOf(document.activeElement);
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      focusables[(idx + 1) % focusables.length].focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      focusables[(idx - 1 + focusables.length) % focusables.length].focus();
+    } else if (e.key === "Tab") {
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  });
+  overlay.addEventListener("click", (e) => {
+    if (e.target === overlay) closeSearch();
+  });
+  input.addEventListener("input", () => renderResults(input.value.trim()));
+}
+
+const toc = document.querySelector("[data-toc]");
+if (toc) {
+  const headings = document.querySelectorAll(".docs-main h2, .docs-main h3");
+  const links = [];
+  toc.textContent = "";
+  const label = document.createElement("p");
+  label.textContent = "Contents";
+  toc.appendChild(label);
+  headings.forEach((h, i) => {
+    if (!h.id) h.id = "section-" + i;
+    const a = document.createElement("a");
+    a.href = "#" + h.id;
+    a.textContent = h.textContent.replace(/^nyerast /, "");
+    if (h.tagName === "H3") a.classList.add("toc-sub");
+    if (i === 0) a.classList.add("active");
+    toc.appendChild(a);
+    links.push([h, a]);
+  });
+  const indicator = document.createElement("span");
+  indicator.className = "toc-indicator";
+  toc.appendChild(indicator);
+  let current = -1;
+  let ticking = false;
+  const setActive = (i) => {
+    if (i === current) return;
+    current = i;
+    links.forEach(([, a], j) => a.classList.toggle("active", j === i));
+    const a = links[i][1];
+    indicator.style.transform = "translateY(" + a.offsetTop + "px)";
+    indicator.style.height = a.offsetHeight + "px";
+    if (toc.scrollHeight > toc.clientHeight) {
+      const top = a.offsetTop - toc.clientHeight / 2 + a.offsetHeight / 2;
+      toc.scrollTo({ top, behavior: reducedMotion.matches ? "auto" : "smooth" });
+    }
+  };
+  const sync = () => {
+    ticking = false;
+    const line = window.innerHeight * 0.35;
+    let i = 0;
+    let best = Infinity;
+    links.forEach(([h], j) => {
+      const d = Math.abs(h.getBoundingClientRect().top - line);
+      if (d < best) { best = d; i = j; }
+    });
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) i = links.length - 1;
+    setActive(i);
+  };
+  const requestSync = () => { if (!ticking) { ticking = true; requestAnimationFrame(sync); } };
+  window.addEventListener("scroll", requestSync, { passive: true });
+  window.addEventListener("resize", requestSync);
+  links.forEach(([h, a], i) => a.addEventListener("click", () => setActive(i)));
+  sync();
+}
+
+const docCommands = {
+  npm: "npm install -g nyerast",
+  docker: "nyerast build --docker",
+  quickstart: "nyerast init my-thesis --preset thesis && cd my-thesis && nyerast build"
+};
+let docCurrent = "npm";
+const installTabs = [...document.querySelectorAll("[data-doc-install]")];
+const selectInstallTab = (tab, moveFocus) => {
+  docCurrent = tab.dataset.docInstall;
+  installTabs.forEach((t) => {
+    const selected = t === tab;
+    t.setAttribute("aria-selected", String(selected));
+    t.setAttribute("tabindex", selected ? "0" : "-1");
+  });
+  if (moveFocus) tab.focus();
+  const panel = document.getElementById("install-panel");
+  if (panel && tab.id) panel.setAttribute("aria-labelledby", tab.id);
+  const code = document.querySelector("[data-doc-code]");
+  if (code) code.textContent = docCommands[docCurrent];
+};
+installTabs.forEach((tab, idx) => {
+  tab.setAttribute("tabindex", idx === 0 ? "0" : "-1");
+  tab.addEventListener("click", () => selectInstallTab(tab, false));
+  tab.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowRight") {
+      e.preventDefault();
+      selectInstallTab(installTabs[(idx + 1) % installTabs.length], true);
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      selectInstallTab(installTabs[(idx - 1 + installTabs.length) % installTabs.length], true);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      selectInstallTab(installTabs[0], true);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      selectInstallTab(installTabs[installTabs.length - 1], true);
+    }
+  });
+});
+const docCopy = document.querySelector("[data-doc-copy]");
+if (docCopy) {
+  const docCopyLabel = docCopy.querySelector("[data-doc-copy-label]") || docCopy;
+  docCopy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(docCommands[docCurrent]);
+      docCopyLabel.textContent = "Copied";
+    } catch {
+      docCopyLabel.textContent = "Select + copy";
+    }
+    clearTimeout(docCopy._copyTimer);
+    docCopy._copyTimer = setTimeout(() => { docCopyLabel.textContent = "Copy"; }, 2000);
+  });
+}

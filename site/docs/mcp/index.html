@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>MCP | Nyerast Docs</title>
+<meta name="description" content="Run nyerast from your coding agent.">
+<meta property="og:title" content="MCP | Nyerast Docs">
+<meta property="og:description" content="Run nyerast from your coding agent.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://nyerast.pages.dev/assets/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://nyerast.pages.dev/docs/mcp/">
+<meta property="og:url" content="https://nyerast.pages.dev/docs/mcp/">
+<link rel="icon" href="../../assets/nyerast-icon.svg" type="image/svg+xml">
+<link rel="preload" href="../../assets/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../../tokens.css?v=37">
+<link rel="stylesheet" href="../../docs/docs.css?v=37">
+<script>try{var t=localStorage.getItem("nyerast-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <a class="brand" href="../../" aria-label="Nyerast home">
+    <img src="../../assets/nyerast-icon.svg" alt="" width="24" height="24">
+    <span>nyerast</span>
+  </a>
+  <nav aria-label="Sections">
+    <a href="../../#how">Pipeline</a>
+    <a href="../../#presets">Presets</a>
+    <a href="../../#agents">MCP</a>
+    <a href="../../#limits">Limits</a>
+    <a class="active" href="../../docs/">Docs</a>
+  </nav>
+  <div class="top-actions">
+    <button class="search-btn" type="button" data-search-open>Search <kbd>Ctrl K</kbd></button>
+    <button class="theme-toggle" type="button" data-theme-toggle aria-label="Toggle dark mode" aria-pressed="false"><svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+  </div>
+</header>
+<nav class="docs-mobile-tabs" aria-label="Docs sections"><a href="../../docs/">Overview</a><a href="../../docs/commands/">Commands</a><a class="active" aria-current="page" href="../../docs/mcp/">MCP</a></nav>
+<nav class="docs-mobile-project-row" aria-label="Project"><a href="https://github.com/muadzhdz/nyerast">GitHub</a><a href="https://www.npmjs.com/package/nyerast">npm</a><a href="../../">Home</a></nav>
+<div class="docs-layout">
+  <aside class="docs-side">
+    <nav aria-label="Docs">
+      <p class="docs-side-start">Start</p>
+      <a class="docs-side-start" href="../../docs/">Overview</a>
+      <a class="docs-side-start" href="../../docs/commands/">Commands</a>
+      <a class="docs-side-start" href="../../docs/mcp/" aria-current="page">MCP</a>
+      <p>Project</p>
+      <a href="https://github.com/muadzhdz/nyerast">GitHub</a>
+      <a href="https://www.npmjs.com/package/nyerast">npm</a>
+      <a href="../../">Home</a>
+    </nav>
+  </aside>
+  <main class="docs-main" id="main"><p class="crumb">Docs | MCP</p>
+<h1>Run nyerast from your coding agent</h1>
+<p class="lede">A native MCP server with 9 tools, so an agent scaffolds, checks, verifies citations, and builds through the same commands you would run yourself.</p>
+<h2>Start the server</h2>
+<pre><code>nyerast mcp</code></pre>
+<h2>Register it with your hosts</h2>
+<pre><code>nyerast sync-hosts</code></pre>
+<p>Registers the MCP server where the host supports it and installs agent skills across Antigravity / Claude Code / Codex / OpenCode / Kiro / Grok. Limit it with <code>--hosts claude,codex</code>.</p>
+<h2 id="manual-config">Manual MCP client config</h2>
+<pre><code>{
+  "mcpServers": {
+    "nyerast": {
+      "command": "npx",
+      "args": ["-y", "nyerast", "mcp"]
+    }
+  }
+}</code></pre>
+<h2 id="tools">Tools (9)</h2>
+<table><thead><tr><th>Tool</th><th>Purpose</th></tr></thead><tbody><tr><td><code>nyerast_init</code></td><td>Initialize a new academic workspace with layout presets.</td></tr><tr><td><code>nyerast_doctor</code></td><td>Audit dependencies, missing citation keys, local figure paths, and syntax.</td></tr><tr><td><code>nyerast_stats</code></td><td>Compute word count, character count, page estimate, equations, and citations.</td></tr><tr><td><code>nyerast_presets</code></td><td>List presets or inspect detailed layout specifications for a specific preset.</td></tr><tr><td><code>nyerast_citations</code></td><td>Search Crossref metadata, inspect references.bib, or fetch BibTeX by DOI.</td></tr><tr><td><code>nyerast_build</code></td><td>Compile the manuscript into Typst PDF and OpenXML DOCX.</td></tr><tr><td><code>nyerast_import</code></td><td>Convert external DOCX, PDF, PPTX, XLSX, or TXT files to Markdown.</td></tr><tr><td><code>nyerast_audit</code></td><td>Analyze writing-pattern heuristics; not an AI-authorship detector.</td></tr><tr><td><code>nyerast_verify_citations</code></td><td>Verify DOI reachability and metadata against Crossref.</td></tr></tbody></table>
+<div class="callout"><strong>NOTE</strong> The manuscript stays on your machine. Nyerast has no hosted editor.</div></main>
+  <aside class="docs-toc" data-toc aria-label="On this page"></aside>
+</div>
+<div class="search-overlay" data-search hidden>
+  <div class="search-box" role="dialog" aria-modal="true" aria-label="Search docs">
+    <div class="search-head">
+      <input type="search" data-search-input placeholder="Search commands, flags…" autocomplete="off">
+      <button type="button" class="search-close" data-search-close aria-label="Close search">Esc</button>
+    </div>
+    <ul data-search-results aria-live="polite"></ul>
+  </div>
+</div>
+<script src="../../docs/docs.js?v=37" defer></script>
+<nav class="dock" aria-label="Mobile navigation">
+  <a href="../../#how"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h13"/></svg><span>Pipeline</span></a>
+  <a href="../../#receipt"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM15 3v4h4"/></svg><span>Example</span></a>
+  <a href="../../#presets"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 10h16M4 15h16M4 20h16"/></svg><span>Presets</span></a>
+  <a href="../../#agents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v16h4M16 4h4v16h-4M9 12h6"/></svg><span>MCP</span></a>
+  <a href="../../docs/" class="active" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM9 8h6M9 12h6"/></svg><span>Docs</span></a>
+</nav>
+</body>
+</html>
