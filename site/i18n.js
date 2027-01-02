@@ -38,7 +38,7 @@
 
     // Hero
     "hero.metaLeft": "Markdown → PDF Typst + DOCX",
-    "hero.metaRight": "v0.1.3 · CLI · MCP native",
+    "hero.metaRight": "v0.1.4 · CLI · MCP native",
     "hero.title": "Dari draf Markdown<br>ke <span class=\"accent\">karya siap terbit.</span>",
     "hero.sub": "Tulis skripsi, tugas akhir, atau paper dalam Markdown polos. Nyerast memeriksa strukturnya, memverifikasi sitasi, lalu menyusun PDF dan dokumen Word dari satu sumber.",
     "hero.seePipeline": "Lihat alurnya <span aria-hidden=\"true\">↓</span>",
@@ -66,7 +66,7 @@
     // Example run / Receipt
     "receipt.eyebrow": "Contoh eksekusi",
     "receipt.title": "Angka yang bisa dicek, bukan klaim",
-    "receipt.intro": "Dikompilasi langsung dengan nyerast 0.1.3 pada preset bawaan dengan menjalankan doctor, build, dan stats. Ganti bahasa EN/ID di atas untuk membandingkan keluaran preset thesis (EN) dan skripsi-4433 (ID).",
+    "receipt.intro": "Dikompilasi langsung dengan nyerast 0.1.4 pada preset bawaan dengan menjalankan doctor, build, dan stats. Ganti bahasa EN/ID di atas untuk membandingkan keluaran preset thesis (EN) dan skripsi-4433 (ID).",
     "receipt.m.doctor": "Doctor",
     "receipt.m.time": "Waktu build",
     "receipt.m.timeVal": "7,6 dtk",
@@ -107,7 +107,7 @@
     // Limits & Release log
     "limits.eyebrow": "Batasan jujur",
     "limits.title": "Siap pakai, catatan, belum tersedia",
-    "limits.t1.h": "<span class=\"dot full\" aria-hidden=\"true\"></span>Siap di v0.1.3",
+    "limits.t1.h": "<span class=\"dot full\" aria-hidden=\"true\"></span>Siap di v0.1.4",
     "limits.t1.l1": "PDF dan DOCX dari satu sumber Markdown di Linux / macOS / Windows",
     "limits.t1.l2": "18 preset dengan keluaran bahasa Inggris dan Indonesia",
     "limits.t1.l3": "Doctor, verifikasi sitasi Crossref, audit, statistik, dan impor dokumen",
@@ -122,6 +122,7 @@
     "limits.t3.l2": "Tidak ada jaminan preset otomatis lolos penguji; pemeriksaan memvalidasi hasil build, bukan penilaian sidang",
     "limits.t3.l3": "Fitur yang belum masuk rilis saat ini tidak diiklankan di sini",
     "notes.h": "Catatan rilis",
+    "notes.r0": "Perbaikan halaman kosong Typst, folder baku images/, skor doctor 100/100 di seluruh 18 preset, dan situs dokumentasi dwibahasa.",
     "notes.r1": "Perbaikan pemakaian awal: panduan doctor, kepemilikan output Docker, dan panduan mulai cepat dua jalur.",
     "notes.r2": "Image Docker di GHCR dan dukungan setup Nix.",
     "notes.r3": "Kompatibilitas Typst 0.14 dan validasi versi di doctor.",
@@ -153,12 +154,12 @@
     "docs.ov.quickstart": "Mulai cepat",
     "docs.ov.qsNote": "Doctor dan verifikasi sitasi dijalankan sebelum kompilasi agar referensi rusak langsung tertangkap sejak awal.",
     "docs.ov.next": "Langkah berikutnya",
-    "docs.ov.next1": "<a href=\"../docs/commands/\">Perintah</a> — daftar lengkap perintah dan flag di v0.1.3.",
+    "docs.ov.next1": "<a href=\"../docs/commands/\">Perintah</a> — daftar lengkap perintah dan flag di v0.1.4.",
     "docs.ov.next2": "<a href=\"../docs/mcp/\">MCP</a> — jalankan nyerast langsung dari coding agent.",
 
     // Docs Commands
     "docs.cmd.h1": "Perintah",
-    "docs.cmd.lede": "Semua perintah di nyerast 0.1.3, dikelompokkan persis seperti keluaran <code>nyerast help</code>.",
+    "docs.cmd.lede": "Semua perintah di nyerast 0.1.4, dikelompokkan persis seperti keluaran <code>nyerast help</code>.",
     "docs.cmd.g1": "Kompilasi & Pratinjau",
     "docs.cmd.build": "Kompilasi dokumen menjadi PDF (Typst) sekaligus Word (DOCX).",
     "docs.cmd.pdf": "Kompilasi PDF menggunakan mesin Typst.",

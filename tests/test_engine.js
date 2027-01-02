@@ -292,7 +292,7 @@ async function runTests() {
 
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
     assert.strictEqual(pkg.name, "nyerast");
-    assert.strictEqual(pkg.version, "0.1.3");
+    assert.strictEqual(pkg.version, "0.1.4");
     assert.strictEqual(pkg.main, "bin/nyerast.js");
     assert.deepStrictEqual(pkg.bin, {
       nyerast: "bin/nyerast.js",

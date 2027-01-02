@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.1.4] - 2027-01-02
+
+### Fixed
+- **Typst Blank Pages (`templates/default/template.typ`)**: Replaced `#show figure/list/enum/table: it => it + par[]` and heading trailing `par[]` workarounds with Typst 0.14+ native `par(first-line-indent: (amount: ..., all: true))`, eliminating stray blank pages in `thesis` and `apa7-paper` (11 pages -> 9 clean pages).
+- **Indonesian Preset Starter Health (`lib/init.js`)**: Generated a matching starter `references.bib` (`knuth1984texbook`) for `lang: id` workspaces so all 13 Indonesian presets pass `nyerast doctor` at `100/100` with zero orphan citations.
+- **Shell Completions (`completions/`)**: Added `--docker` flag completions for `build`, `pdf`, and `docx` across Bash, Zsh, and Fish.
+- **Watch Scheduler Test (`tests/test_engine.js`)**: Stabilized asynchronous watch rebuild verification so CI no longer races scheduler completion.
+
+### Changed
+- **Standardized `images/` Directory**: Renamed the default starter image folder from `gambar/` to `images/` in `templates/default/`, `lib/init.js`, `lib/build.js`, `lib/watch.js`, and `scripts/bundle.py`, while preserving backward-compatible `["images", "gambar"]` fallback for existing workspaces.
+- **Slimmer User Nix Flake (`templates/flake.nix`)**: Removed `poppler-utils` and `unzip` from the end-user flake template while retaining them in the root CI/dev flake.
+- **Streamlined Release Assets (`.github/workflows/release.yml`)**: Consolidated GitHub Release attachments into three artifacts (`nyerast-vX.Y.Z.tgz`, `nyerast-samples-vX.Y.Z.zip` with symmetric EN + ID PDF/DOCX samples, and `SHA256SUMS.txt`).
+- **Website & Online Docs (`site/`)**: Launched the bilingual (`EN` / `ID`) landing page and documentation site on Cloudflare Pages (`https://nyerast.pages.dev`) with a compact dual-language PDF specimen preview, interactive install tabs, and SHA-pinned deployment workflow.
+
 ## [0.1.3] - 2026-12-30
 
 ### Fixed
