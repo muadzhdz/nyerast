@@ -1,5 +1,15 @@
 "use strict";
 
+const i18n = window.nyerastI18n;
+const d = () => (i18n ? i18n.d() : {
+  copy: "Copy",
+  copied: "Copied",
+  selectCopy: "Select + copy",
+  copySnippet: "Copy code snippet",
+  tocLabel: "Contents",
+  noResults: "No results"
+});
+
 const root = document.documentElement;
 const toggle = document.querySelector("[data-theme-toggle]");
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
@@ -54,7 +64,7 @@ const renderResults = (q) => {
   if (!hits.length) {
     const empty = document.createElement("li");
     empty.className = "search-empty";
-    empty.textContent = "No results";
+    empty.textContent = d().noResults;
     results.appendChild(empty);
     return;
   }
@@ -97,18 +107,20 @@ if (overlay && input) {
     if (e.key === "Escape" && !overlay.hidden) closeSearch();
   });
   overlay.addEventListener("keydown", (e) => {
-    const focusables = [input, ...(results ? results.querySelectorAll("a") : [])];
-    if (!focusables.length) return;
-    const idx = focusables.indexOf(document.activeElement);
+    const resultLinks = results ? [...results.querySelectorAll("a")] : [];
+    const arrowFocusables = [input, ...resultLinks];
+    const tabFocusables = [input, ...(closeBtn ? [closeBtn] : []), ...resultLinks];
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      focusables[(idx + 1) % focusables.length].focus();
+      const idx = arrowFocusables.indexOf(document.activeElement);
+      arrowFocusables[(idx + 1) % arrowFocusables.length].focus();
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      focusables[(idx - 1 + focusables.length) % focusables.length].focus();
+      const idx = arrowFocusables.indexOf(document.activeElement);
+      arrowFocusables[(idx - 1 + arrowFocusables.length) % arrowFocusables.length].focus();
     } else if (e.key === "Tab") {
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
+      const first = tabFocusables[0];
+      const last = tabFocusables[tabFocusables.length - 1];
       if (e.shiftKey && document.activeElement === first) {
         e.preventDefault();
         last.focus();
@@ -124,13 +136,14 @@ if (overlay && input) {
   input.addEventListener("input", () => renderResults(input.value.trim()));
 }
 
+let syncTocLabels = null;
 const toc = document.querySelector("[data-toc]");
 if (toc) {
   const headings = document.querySelectorAll(".docs-main h2, .docs-main h3");
   const links = [];
   toc.textContent = "";
   const label = document.createElement("p");
-  label.textContent = "Contents";
+  label.textContent = d().tocLabel;
   toc.appendChild(label);
   headings.forEach((h, i) => {
     if (!h.id) h.id = "section-" + i;
@@ -148,7 +161,7 @@ if (toc) {
   let current = -1;
   let ticking = false;
   const setActive = (i) => {
-    if (i === current) return;
+    if (i === current || !links[i]) return;
     current = i;
     links.forEach(([, a], j) => a.classList.toggle("active", j === i));
     const a = links[i][1];
@@ -165,16 +178,22 @@ if (toc) {
     let i = 0;
     let best = Infinity;
     links.forEach(([h], j) => {
-      const d = Math.abs(h.getBoundingClientRect().top - line);
-      if (d < best) { best = d; i = j; }
+      const dval = Math.abs(h.getBoundingClientRect().top - line);
+      if (dval < best) { best = dval; i = j; }
     });
     if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) i = links.length - 1;
     setActive(i);
   };
+  syncTocLabels = () => {
+    label.textContent = d().tocLabel;
+    links.forEach(([h, a]) => { a.textContent = h.textContent.replace(/^nyerast /, ""); });
+    current = -1;
+    sync();
+  };
   const requestSync = () => { if (!ticking) { ticking = true; requestAnimationFrame(sync); } };
   window.addEventListener("scroll", requestSync, { passive: true });
   window.addEventListener("resize", requestSync);
-  links.forEach(([h, a], i) => a.addEventListener("click", () => setActive(i)));
+  links.forEach(([, a], i) => a.addEventListener("click", () => setActive(i)));
   sync();
 }
 
@@ -217,17 +236,70 @@ installTabs.forEach((tab, idx) => {
     }
   });
 });
+
 const docCopy = document.querySelector("[data-doc-copy]");
-if (docCopy) {
-  const docCopyLabel = docCopy.querySelector("[data-doc-copy-label]") || docCopy;
+const docCopyLabel = docCopy ? (docCopy.querySelector("[data-doc-copy-label]") || docCopy) : null;
+if (docCopy && docCopyLabel) {
   docCopy.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(docCommands[docCurrent]);
-      docCopyLabel.textContent = "Copied";
+      docCopyLabel.textContent = d().copied;
     } catch {
-      docCopyLabel.textContent = "Select + copy";
+      docCopyLabel.textContent = d().selectCopy;
     }
     clearTimeout(docCopy._copyTimer);
-    docCopy._copyTimer = setTimeout(() => { docCopyLabel.textContent = "Copy"; }, 2000);
+    docCopy._copyTimer = setTimeout(() => {
+      docCopy._copyTimer = null;
+      docCopyLabel.textContent = d().copy;
+    }, 2000);
   });
 }
+
+const codeCopyButtons = [];
+document.querySelectorAll(".docs-main pre").forEach((pre) => {
+  if (pre.id === "install-panel" || pre.closest(".install-tabs-box")) return;
+  const code = pre.querySelector("code");
+  if (!code) return;
+  const text = code.textContent.trim();
+  if (!text) return;
+  const wrap = document.createElement("div");
+  wrap.className = "code-wrap";
+  pre.parentNode.insertBefore(wrap, pre);
+  wrap.appendChild(pre);
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "code-copy";
+  btn.setAttribute("aria-label", d().copySnippet);
+  const label = document.createElement("span");
+  label.setAttribute("role", "status");
+  label.textContent = d().copy;
+  btn.appendChild(label);
+  btn.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      label.textContent = d().copied;
+    } catch {
+      label.textContent = d().selectCopy;
+    }
+    clearTimeout(btn._copyTimer);
+    btn._copyTimer = setTimeout(() => {
+      btn._copyTimer = null;
+      label.textContent = d().copy;
+    }, 2000);
+  });
+  wrap.appendChild(btn);
+  codeCopyButtons.push([btn, label]);
+});
+
+const syncDocsLang = () => {
+  if (syncTocLabels) syncTocLabels();
+  if (docCopyLabel && !docCopy._copyTimer) docCopyLabel.textContent = d().copy;
+  codeCopyButtons.forEach(([btn, label]) => {
+    btn.setAttribute("aria-label", d().copySnippet);
+    if (!btn._copyTimer) label.textContent = d().copy;
+  });
+  if (overlay && !overlay.hidden && input) renderResults(input.value.trim());
+};
+
+syncDocsLang();
+if (i18n) i18n.onChange(syncDocsLang);
