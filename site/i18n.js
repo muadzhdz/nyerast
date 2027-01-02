@@ -66,18 +66,13 @@
     // Example run / Receipt
     "receipt.eyebrow": "Contoh eksekusi",
     "receipt.title": "Angka yang bisa dicek, bukan klaim",
-    "receipt.intro": "Diukur 31 Des 2026 memakai nyerast 0.1.3 pada preset thesis bawaan dengan menjalankan doctor, build, dan stats. Naskahmu akan berbeda; pemeriksaannya tetap sama.",
-    "receipt.chapters": "5 berkas · 974 kata",
+    "receipt.intro": "Dikompilasi langsung dengan nyerast 0.1.3 pada preset bawaan dengan menjalankan doctor, build, dan stats. Ganti bahasa EN/ID di atas untuk membandingkan keluaran preset thesis (EN) dan skripsi-4433 (ID).",
     "receipt.m.doctor": "Doctor",
     "receipt.m.time": "Waktu build",
     "receipt.m.timeVal": "7,6 dtk",
     "receipt.m.preset": "Preset",
     "receipt.m.outputs": "Keluaran",
-    "receipt.drawer.label": "Pratinjau halaman hasil kompilasi",
-    "receipt.drawer.meta": "Sampul · Bab I",
-    "receipt.drawer.openPdf": "Buka PDF (192 KB) <span aria-hidden=\"true\">↗</span>",
-    "receipt.sheet.cover": "Sampul",
-    "receipt.sheet.ch1": "Bab I · hal. 1",
+    "receipt.drawer.label": "Pratinjau seluruh halaman PDF",
 
     // Presets
     "presets.eyebrow": "Preset",
@@ -266,7 +261,33 @@
       tocLabel: "Contents",
       noResults: "No results",
       langAria: "Switch language to Indonesian",
-      themeAria: "Toggle dark mode"
+      themeAria: "Toggle dark mode",
+      specimen: {
+        root: "my-thesis/",
+        chapters: "5 files \u00b7 974 words",
+        pdfHref: "assets/sample-thesis-en.pdf",
+        pdfSize: "192 KB \u00b7 Typst",
+        docxSize: "49 KB \u00b7 Pandoc",
+        preset: "thesis",
+        drawerMeta: "11 pages \u00b7 Cover \u2192 References",
+        openPdf: "Open PDF (192 KB)",
+        scrollHint: "Scroll sideways to inspect all 11 pages",
+        prevAria: "Previous pages",
+        nextAria: "Next pages",
+        pages: [
+          ["assets/specimen/en-01.webp", "Cover"],
+          ["assets/specimen/en-02.webp", "Preface"],
+          ["assets/specimen/en-03.webp", "Table of Contents"],
+          ["assets/specimen/en-04.webp", "Chapter I \u00b7 Intro"],
+          ["assets/specimen/en-05.webp", "Chapter I \u00b7 Scope"],
+          ["assets/specimen/en-06.webp", "Chapter II \u00b7 Literature"],
+          ["assets/specimen/en-07.webp", "Chapter III \u00b7 Methods"],
+          ["assets/specimen/en-08.webp", "Chapter III \u00b7 Diagram"],
+          ["assets/specimen/en-09.webp", "Chapter IV \u00b7 Results"],
+          ["assets/specimen/en-10.webp", "Chapter V \u00b7 Conclusion"],
+          ["assets/specimen/en-11.webp", "References"]
+        ]
+      }
     },
     id: {
       copy: "Salin",
@@ -290,7 +311,31 @@
       tocLabel: "Daftar isi",
       noResults: "Tidak ada hasil",
       langAria: "Ganti bahasa ke Inggris",
-      themeAria: "Ganti mode gelap"
+      themeAria: "Ganti mode gelap",
+      specimen: {
+        root: "skripsi-saya/",
+        chapters: "5 berkas \u00b7 816 kata",
+        pdfHref: "assets/sample-skripsi-id.pdf",
+        pdfSize: "176 KB \u00b7 Typst",
+        docxSize: "47 KB \u00b7 Pandoc",
+        preset: "skripsi-4433",
+        drawerMeta: "9 halaman \u00b7 Sampul \u2192 Daftar Pustaka",
+        openPdf: "Buka PDF (176 KB)",
+        scrollHint: "Geser ke samping untuk melihat seluruh 9 halaman",
+        prevAria: "Halaman sebelumnya",
+        nextAria: "Halaman berikutnya",
+        pages: [
+          ["assets/specimen/id-01.webp", "Sampul"],
+          ["assets/specimen/id-02.webp", "Kata Pengantar"],
+          ["assets/specimen/id-03.webp", "Daftar Isi"],
+          ["assets/specimen/id-04.webp", "BAB I \u00b7 Pendahuluan"],
+          ["assets/specimen/id-05.webp", "BAB II \u00b7 Tinjauan Pustaka"],
+          ["assets/specimen/id-06.webp", "BAB III \u00b7 Metodologi"],
+          ["assets/specimen/id-07.webp", "BAB IV \u00b7 Hasil"],
+          ["assets/specimen/id-08.webp", "BAB V \u00b7 Penutup"],
+          ["assets/specimen/id-09.webp", "Daftar Pustaka"]
+        ]
+      }
     }
   };
 

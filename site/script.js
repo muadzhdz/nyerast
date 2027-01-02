@@ -339,12 +339,85 @@ if (navLinks.length) {
   syncNav();
 }
 
+const specRoot = document.querySelector("[data-spec-root]");
+const specChapters = document.querySelector("[data-spec-chapters]");
+const specPdfLink = document.querySelector("[data-spec-pdf-link]");
+const specPdfSize = document.querySelector("[data-spec-pdf-size]");
+const specDocxSize = document.querySelector("[data-spec-docx-size]");
+const specPreset = document.querySelector("[data-spec-preset]");
+const specDrawerMeta = document.querySelector("[data-spec-drawer-meta]");
+const specScrollHint = document.querySelector("[data-spec-scroll-hint]");
+const specDl = document.querySelector("[data-spec-dl]");
+const specDlLabel = document.querySelector("[data-spec-dl-label]");
+const specStrip = document.querySelector("[data-specimen-strip]");
+const specPrev = document.querySelector("[data-specimen-prev]");
+const specNext = document.querySelector("[data-specimen-next]");
+let renderedSpecLang = null;
+
+const syncSpecimen = () => {
+  const spec = d().specimen;
+  if (!spec) return;
+  if (specRoot) specRoot.textContent = spec.root;
+  if (specChapters) specChapters.textContent = spec.chapters;
+  if (specPdfLink) specPdfLink.setAttribute("href", spec.pdfHref);
+  if (specPdfSize) specPdfSize.textContent = spec.pdfSize;
+  if (specDocxSize) specDocxSize.textContent = spec.docxSize;
+  if (specPreset) specPreset.textContent = spec.preset;
+  if (specDrawerMeta) specDrawerMeta.textContent = spec.drawerMeta;
+  if (specScrollHint) specScrollHint.textContent = spec.scrollHint;
+  if (specDl) specDl.setAttribute("href", spec.pdfHref);
+  if (specDlLabel) specDlLabel.textContent = spec.openPdf;
+  if (specPrev) specPrev.setAttribute("aria-label", spec.prevAria);
+  if (specNext) specNext.setAttribute("aria-label", spec.nextAria);
+
+  const lang = i18n ? i18n.getLang() : "en";
+  if (specStrip && renderedSpecLang !== lang) {
+    renderedSpecLang = lang;
+    specStrip.textContent = "";
+    const total = spec.pages.length;
+    spec.pages.forEach(([src, title], idx) => {
+      const fig = document.createElement("figure");
+      fig.className = "specimen-sheet";
+      const link = document.createElement("a");
+      link.href = spec.pdfHref;
+      const img = document.createElement("img");
+      img.src = src;
+      img.alt = `${title} (${idx + 1}/${total})`;
+      img.width = 440;
+      img.height = 622;
+      img.loading = "lazy";
+      img.decoding = "async";
+      link.appendChild(img);
+      const cap = document.createElement("figcaption");
+      const left = document.createElement("span");
+      left.textContent = title;
+      const right = document.createElement("span");
+      right.textContent = `${idx + 1}/${total}`;
+      cap.append(left, right);
+      fig.append(link, cap);
+      specStrip.appendChild(fig);
+    });
+    specStrip.scrollLeft = 0;
+  }
+};
+
+if (specStrip && specPrev && specNext) {
+  const stepScroll = (dir) => {
+    const card = specStrip.querySelector(".specimen-sheet");
+    const delta = card ? (card.getBoundingClientRect().width + 16) * 2 : 520;
+    specStrip.scrollBy({ left: dir * delta, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  };
+  specPrev.addEventListener("click", () => stepScroll(-1));
+  specNext.addEventListener("click", () => stepScroll(1));
+}
+
 const syncDynamicLang = () => {
   syncCopyLabels();
   if (heroTabs.length) renderHeroTab(activeHeroTab, false);
   const activeFilter = document.querySelector("[data-filter][aria-pressed='true']");
   applyPresetFilter(activeFilter ? activeFilter.dataset.filter : "all");
   if (renderPipeStage) renderPipeStage();
+  syncSpecimen();
 };
 
 syncDynamicLang();
