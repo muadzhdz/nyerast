@@ -25,3 +25,4 @@ dist/
 .cache/
 
 !site/**/*.html
+!site/assets/sample-thesis.pdf
