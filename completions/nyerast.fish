@@ -43,4 +43,5 @@ complete -c nyerast -n "__fish_seen_subcommand_from sync-hosts" -l all -d "Sync 
 complete -c nyerast -n "__fish_seen_subcommand_from sync-hosts" -l hosts -xa "$nyerast_hosts"
 complete -c nyerast -n "__fish_seen_subcommand_from setup" -l docker -d "Verify Docker environment"
 complete -c nyerast -n "__fish_seen_subcommand_from setup" -l nix -d "Verify Nix flake environment"
-complete -c nyerast -n "__fish_seen_subcommand_from build pdf docx view watch clean bundle" -F
+complete -c nyerast -n "__fish_seen_subcommand_from build pdf docx" -l docker -d "Build inside the published Docker image" -F
+complete -c nyerast -n "__fish_seen_subcommand_from view watch clean bundle" -F

@@ -94,7 +94,15 @@ _nyerast_completions() {
             fi
             return 0
             ;;
-        build|pdf|docx|view|watch|clean|bundle)
+        build|pdf|docx)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=( $(compgen -W "--docker -h --help" -- "$cur") )
+            else
+                COMPREPLY=( $(compgen -d -- "$cur") )
+            fi
+            return 0
+            ;;
+        view|watch|clean|bundle)
             if [[ "$cur" == -* ]]; then
                 COMPREPLY=( $(compgen -W "-h --help" -- "$cur") )
             else
