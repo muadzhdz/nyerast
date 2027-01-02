@@ -906,12 +906,23 @@ class TestReleaseAndManifestAlignment(unittest.TestCase):
         self.assertIn("node bin/nyerast.js", wf)
         self.assertIn("Document.pdf", wf)
         self.assertIn("Document.docx", wf)
-        self.assertIn("sample-thesis-en-", wf)
-        self.assertIn("sample-ieee-en-", wf)
-        self.assertIn("sample-skripsi-", wf)
-        self.assertIn("sample-makalah-", wf)
-        self.assertIn("sample-jurnal-ieee-", wf)
+        self.assertIn("sample-thesis-en.pdf", wf)
+        self.assertIn("sample-ieee-en.pdf", wf)
+        self.assertIn("sample-skripsi-id.pdf", wf)
+        self.assertIn("sample-makalah-id.pdf", wf)
+        self.assertIn("sample-jurnal-ieee-id.pdf", wf)
+        self.assertIn("nyerast-samples-", wf)
+        self.assertIn("SHA256SUMS.txt", wf)
+        self.assertIn("npm pack", wf)
         self.assertIn("npm install -g nyerast", wf)
+
+        deploy_wf_path = os.path.join(ROOT_DIR, ".github", "workflows", "deploy-site.yml")
+        with open(deploy_wf_path, "r", encoding="utf-8") as f:
+            deploy_wf = f.read()
+        self.assertRegex(deploy_wf, r"actions/checkout@[0-9a-f]{40} # v\d+(?:\.\d+)*")
+        self.assertRegex(deploy_wf, r"cloudflare/wrangler-action@[0-9a-f]{40} # v\d+(?:\.\d+)*")
+        self.assertNotIn("actions/checkout@v4", deploy_wf)
+        self.assertNotIn("cloudflare/wrangler-action@v3", deploy_wf)
 
         build_wf_path = os.path.join(ROOT_DIR, ".github", "workflows", "build.yml")
         with open(build_wf_path, "r", encoding="utf-8") as f:

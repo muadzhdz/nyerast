@@ -113,23 +113,30 @@ jobs:
       - name: Run Test Suite
         run: ./tests/test.sh && node tests/test_engine.js && python3 scripts/test_scripts.py
 
-      - name: Build Release Sample Documents (EN + ID)
+      - name: Build Release Tarball, Samples Archive, and Checksums
         run: |
           TAG_NAME=${GITHUB_REF#refs/tags/}
-          mkdir -p release-assets
+          mkdir -p release-assets/samples
           node bin/nyerast.js build examples/04-Global-Thesis-EN
-          cp examples/04-Global-Thesis-EN/Document.pdf "release-assets/sample-thesis-en-${TAG_NAME}.pdf"
-          cp examples/04-Global-Thesis-EN/Document.docx "release-assets/sample-thesis-en-${TAG_NAME}.docx"
+          cp examples/04-Global-Thesis-EN/Document.pdf "release-assets/samples/sample-thesis-en.pdf"
+          cp examples/04-Global-Thesis-EN/Document.docx "release-assets/samples/sample-thesis-en.docx"
           node bin/nyerast.js build examples/05-IEEE-Paper-EN
-          cp examples/05-IEEE-Paper-EN/Document.pdf "release-assets/sample-ieee-en-${TAG_NAME}.pdf"
-          cp examples/05-IEEE-Paper-EN/Document.docx "release-assets/sample-ieee-en-${TAG_NAME}.docx"
+          cp examples/05-IEEE-Paper-EN/Document.pdf "release-assets/samples/sample-ieee-en.pdf"
+          cp examples/05-IEEE-Paper-EN/Document.docx "release-assets/samples/sample-ieee-en.docx"
           node bin/nyerast.js build examples/01-Skripsi-Nasional
-          cp examples/01-Skripsi-Nasional/Document.pdf "release-assets/sample-skripsi-${TAG_NAME}.pdf"
-          cp examples/01-Skripsi-Nasional/Document.docx "release-assets/sample-skripsi-${TAG_NAME}.docx"
+          cp examples/01-Skripsi-Nasional/Document.pdf "release-assets/samples/sample-skripsi-id.pdf"
+          cp examples/01-Skripsi-Nasional/Document.docx "release-assets/samples/sample-skripsi-id.docx"
           node bin/nyerast.js build examples/02-Makalah-Kuliah
-          cp examples/02-Makalah-Kuliah/Document.pdf "release-assets/sample-makalah-${TAG_NAME}.pdf"
+          cp examples/02-Makalah-Kuliah/Document.pdf "release-assets/samples/sample-makalah-id.pdf"
+          cp examples/02-Makalah-Kuliah/Document.docx "release-assets/samples/sample-makalah-id.docx"
           node bin/nyerast.js build examples/03-Jurnal-UAJY-IEEE
-          cp examples/03-Jurnal-UAJY-IEEE/Document.pdf "release-assets/sample-jurnal-ieee-${TAG_NAME}.pdf"
+          cp examples/03-Jurnal-UAJY-IEEE/Document.pdf "release-assets/samples/sample-jurnal-ieee-id.pdf"
+          cp examples/03-Jurnal-UAJY-IEEE/Document.docx "release-assets/samples/sample-jurnal-ieee-id.docx"
+          (cd release-assets/samples && python3 -m zipfile -c "../nyerast-samples-${TAG_NAME}.zip" .)
+          rm -rf release-assets/samples
+          PACK_TGZ=$(npm pack --silent | tail -n 1)
+          mv "$PACK_TGZ" "release-assets/nyerast-${TAG_NAME}.tgz"
+          (cd release-assets && sha256sum "nyerast-${TAG_NAME}.tgz" "nyerast-samples-${TAG_NAME}.zip" > SHA256SUMS.txt)
 
       - name: Ensure npm supports trusted publishing
         run: npm install --global npm@latest
@@ -171,8 +178,10 @@ jobs:
             echo "npx nyerast@${CLEAN_VER} --version"
             echo '```'
             echo ""
-            echo "### Compiled Sample Outputs (Assets)"
-            echo "The attached PDF and DOCX files are compiled reference outputs for \`${TAG_NAME}\` across English (Global Thesis, IEEE Paper) and Indonesian (Skripsi, Makalah, Jurnal IEEE) presets, not installers."
+            echo "### Release Assets"
+            echo "- \`nyerast-${TAG_NAME}.tgz\` — offline npm tarball (\`npm install -g ./nyerast-${TAG_NAME}.tgz\`)"
+            echo "- \`nyerast-samples-${TAG_NAME}.zip\` — compiled PDF and DOCX reference samples (EN + ID)"
+            echo "- \`SHA256SUMS.txt\` — SHA-256 verification checksums"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
@@ -184,14 +193,9 @@ jobs:
           name: nyerast ${{ github.ref_name }}
           body: ${{ steps.changelog.outputs.RELEASE_NOTES }}
           files: |
-            release-assets/sample-thesis-en-${{ github.ref_name }}.pdf
-            release-assets/sample-thesis-en-${{ github.ref_name }}.docx
-            release-assets/sample-ieee-en-${{ github.ref_name }}.pdf
-            release-assets/sample-ieee-en-${{ github.ref_name }}.docx
-            release-assets/sample-skripsi-${{ github.ref_name }}.pdf
-            release-assets/sample-skripsi-${{ github.ref_name }}.docx
-            release-assets/sample-makalah-${{ github.ref_name }}.pdf
-            release-assets/sample-jurnal-ieee-${{ github.ref_name }}.pdf
+            release-assets/nyerast-${{ github.ref_name }}.tgz
+            release-assets/nyerast-samples-${{ github.ref_name }}.zip
+            release-assets/SHA256SUMS.txt
           draft: false
           prerelease: false
 
