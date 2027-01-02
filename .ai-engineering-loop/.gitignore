@@ -7,6 +7,8 @@ locks/
 tasks/current.diff
 tasks/draft*
 tasks/*.log
+tasks/goal-contract.md
+tasks/claimed-vs-reality.md
 drafts/
 studio-layouts/
 recipes/.history/

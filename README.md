@@ -7,6 +7,7 @@
 </p>
 
 <p align="center">
+  <a href="https://nyerast.pages.dev"><img src="https://img.shields.io/badge/docs-nyerast.pages.dev-111111?style=flat-square" alt="Website and documentation" /></a>
   <a href="https://www.npmjs.com/package/nyerast"><img src="https://img.shields.io/npm/v/nyerast?style=flat-square&color=cb3837&logo=npm" alt="npm version" /></a>
   <a href="https://github.com/muadzhdz/nyerast/actions/workflows/build.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/muadzhdz/nyerast/build.yml?branch=main&style=flat-square&logo=github&label=CI%20(main)" alt="CI status" /></a>
   <a href="https://www.npmjs.com/package/nyerast"><img src="https://img.shields.io/npm/dw/nyerast?style=flat-square&label=downloads%2Fweek" alt="npm weekly downloads" /></a>
@@ -26,9 +27,9 @@ Built for researchers, graduate students, engineers, and AI coding agents across
 - **Dual-Engine Parity**: Compile `Document.pdf` (Typst 0.14+, 0.15+ recommended) and `Document.docx` (Pandoc 3.7+ + Lua filter + `ElementTree` OpenXML post-processor) with synchronized margins, dual Roman/Arabic page numbering, and automated TOC/LOF/LOT handling.
 - **Multi-Language Output (`en` + `id`)**: English defaults (`locales/doc/en.yml`) with full Indonesian regional support (`locales/doc/id.yml`), automatically inherited by institutional presets or overridden via `lang` in `metadata.yml`.
 - **18 Built-In Presets**: 5 global English presets (`standard`, `academic-standard`, `thesis`, `ieee-paper`, `apa7-paper`) plus 13 Indonesian university & journal presets (`ui-skripsi`, `itb-ta`, `ugm-skripsi`, `its-skripsi`, `ipb-ppki`, `jurnal-uajy`, and more).
-- **Thin Workspaces + `--eject-template`**: `nyerast init` scaffolds only your content (`metadata.yml`, `cover.md`, `chapters/`, `references.bib`); customize layout internals only when you opt in via `--eject-template`.
+- **Thin Workspaces + `--eject-template`**: `nyerast init` scaffolds only your content (`metadata.yml`, `cover.md`, `chapters/`, `images/`, `references.bib`); customize layout internals only when you opt in via `--eject-template`.
 - **Academic Quality Tooling**: Built-in `doctor`, Crossref DOI citation verification (`citations verify`), writing-pattern heuristic audit (`audit`), statistics (`stats`), document ingestion (`import`), and PDF guideline scanner (`preset scan`).
-- **Native MCP Server & Humanizer Prompt Engine**: 9 MCP tools (`nyerast_*`) plus a 4-pass Humanizer anti-AI-slop authoring protocol in [docs/prompt.md](docs/prompt.md).
+- **Native MCP Server & Academic Refinement Protocol**: 9 MCP tools (`nyerast_*`) plus a 4-pass academic prose refinement protocol in [docs/prompt.md](docs/prompt.md).
 
 ## Quickstart
 
@@ -64,6 +65,10 @@ Either path produces `Document.pdf` and `Document.docx` (customizable via `outpu
 | `nyerast init <dir> [--preset <id>]` | Scaffold a thin academic document workspace (`--eject-template` to copy layout templates locally) |
 | `nyerast build [dir]` | Compile both `Document.pdf` (Typst) and `Document.docx` (OpenXML) |
 | `nyerast build --docker [dir]` | Compile inside the published `ghcr.io/muadzhdz/nyerast` image, no local Typst or Pandoc needed |
+| `nyerast watch [dir]` | Watch Markdown/YAML/asset files and rebuild `Document.pdf` automatically |
+| `nyerast view [dir]` | Open `Document.pdf` (or configured `output_name`) in the system PDF viewer |
+| `nyerast clean [dir]` | Remove generated build artifacts and temporary directories |
+| `nyerast bundle [dir]` | Package compiled PDF, DOCX, and Markdown sources into a zip archive |
 | `nyerast setup [--docker \| --nix]` | Install the native toolchain, verify the Docker image, or write a project `flake.nix` |
 | `nyerast preset list \| show \| apply \| diff \| scan` | Inspect, apply, compare, or extract formatting presets from a guideline PDF |
 | `nyerast doctor [dir]` | Check dependencies, Markdown syntax, local images, and citation keys |
@@ -109,7 +114,7 @@ args = ["-y", "nyerast", "mcp"]
 
 ## Documentation
 
-- [Getting Started](docs/getting-started.md)
+- [Website & Online Docs (`nyerast.pages.dev`)](https://nyerast.pages.dev/docs/) · [Getting Started](docs/getting-started.md)
 - [Preset Guide](docs/preset-guide.md) · [Preset Sources & Verification Ledger](docs/preset-sources.md) · [Preset Schema](docs/preset-schema.md)
 - [Metadata Schema](docs/metadata-schema.md) · [Template & Localization Guide](docs/template-guide.md)
 - [AI Authoring & Humanizer Prompt](docs/prompt.md) · [Markdown Syntax Cheatsheet](docs/syntax-cheatsheet.md)

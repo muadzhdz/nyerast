@@ -25,9 +25,10 @@ Read documents progressively to keep a single source of truth:
 - `lib/` — core zero-dependency Node.js modules (`build.js`, `preset.js`, `clean.js`, `view.js`, `watch.js`, `init.js`, `mcp.js`, `setup.js`, `sync-hosts.js`, `uninstall.js`).
 - `scripts/` — Python utilities (doctor, stats, writing-pattern audit, DOI citation verification, `ElementTree` DOCX finalization, bundler, preset scanner/validator, and unit tests in `test_scripts.py`).
 - `locales/doc/` — document localization bundles (`en.yml`, `id.yml`).
-- `templates/default/` — canonical English document templates (`template.typ`, `docx.lua`, `reference.docx`, `metadata.yml`, `cover.md`, CSL styles, sample chapters).
+- `templates/default/` — canonical English document templates (`template.typ`, `docx.lua`, `reference.docx`, `metadata.yml`, `cover.md`, `images/`, CSL styles, sample chapters).
 - `presets/` — 5 global English + 13 Indonesian regional thesis/journal YAML presets (`docs/preset-sources.md` tracks sources and verification status).
 - `examples/` — 3 Indonesian + 2 English sample projects compiled via `examples/build_examples.sh`.
+- `site/` — static zero-dependency website & bilingual (`en`/`id`) documentation deployed to Cloudflare Pages (`nyerast.pages.dev`) via `.github/workflows/deploy-site.yml` with strict SHA-256 CSP in `site/_headers`.
 - `completions/` — CLI shell completions (`nyerast.bash`, `nyerast.zsh`, `nyerast.fish`).
 - `.agents/skills/nyerast/` — synchronized AI agent skill resources generated from canonical root files.
 
@@ -41,8 +42,9 @@ node tests/test_engine.js
 # Full Linux verification suite (recommended via Nix flake)
 nix develop --command bash -lc './tests/test.sh && node tests/test_engine.js && node tests/test_mcp.js'
 
-# Verify all 5 sample documents and npm package contents
+# Verify all 5 sample documents, static site scripts, and npm package contents
 nix develop --command bash -lc './examples/build_examples.sh'
+node --check site/script.js && node --check site/docs/docs.js
 npm pack --dry-run
 ```
 
