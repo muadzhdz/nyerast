@@ -1,23 +1,103 @@
 "use strict";
 
+const i18n = window.nyerastI18n;
+const d = () => (i18n ? i18n.d() : {
+  copy: "Copy",
+  copied: "Copied",
+  selectCopy: "Select + copy",
+  showingPresets: (n) => `Showing ${n} ${n === 1 ? "preset" : "presets"}.`,
+  presetCopied: "Copied init",
+  heroMeta: {
+    npm: 'Then run: <code>nyerast init my-thesis --preset thesis</code>',
+    npx: 'No global install needed — runs directly with Node 18+.',
+    docker: 'No local Typst, Pandoc, or Python needed — runs inside <code>ghcr.io/muadzhdz/nyerast</code>.'
+  },
+  pipeOuts: [
+    ["[@illich1971]", "Deschooling Society argues that universal schooling fails self-directed learning."],
+    ["HEALTHY 100/100", "Typst 0.15 \u00b7 Pandoc 3.7 \u00b7 images resolved \u00b7 citation keys present."],
+    ["\u2713 verified", "Illich, I. (1971) \u2014 DOI metadata matches Crossref."],
+    ["CHAPTER I \u00b7 Introduction", "typeset in Libertinus Serif, DOCX in sync."],
+    ["192 KB + 49 KB", "built in 7.6s \u00b7 doctor 100/100."]
+  ]
+});
+
+const syncCopyLabels = () => {
+  document.querySelectorAll("[data-copy] [data-copy-label]").forEach((label) => {
+    if (!label.closest("[data-copy]")._copyTimer) {
+      label.textContent = d().copy;
+    }
+  });
+};
+
 document.querySelectorAll("[data-copy]").forEach((button) => {
   button.addEventListener("click", async () => {
     const label = button.querySelector("[data-copy-label]");
     try {
       await navigator.clipboard.writeText(button.dataset.copy);
-      if (label) {
-        label.dataset.original = label.dataset.original || label.textContent;
-        label.textContent = "Copied";
-      }
+      if (label) label.textContent = d().copied;
     } catch {
-      if (label) label.textContent = "Select + copy";
+      if (label) label.textContent = d().selectCopy;
     }
     clearTimeout(button._copyTimer);
     button._copyTimer = setTimeout(() => {
-      if (label) label.textContent = label.dataset.original || "Copy";
+      button._copyTimer = null;
+      if (label) label.textContent = d().copy;
     }, 2000);
   });
 });
+
+// Hero npm | npx | docker switcher
+const heroTabs = [...document.querySelectorAll("[data-hero-tab]")];
+const heroCmdEl = document.querySelector("[data-hero-cmd]");
+const heroCopyBtn = document.querySelector("[data-hero-copy]");
+const heroMetaEl = document.querySelector("[data-hero-meta]");
+let activeHeroTab = "npm";
+
+const heroCmdFor = (tab) => {
+  if (tab === "npx") {
+    const preset = i18n && i18n.getLang() === "id" ? "ui-skripsi" : "thesis";
+    return `npx nyerast init my-thesis --preset ${preset}`;
+  }
+  if (tab === "docker") return "nyerast build --docker";
+  return "npm install -g nyerast";
+};
+
+const renderHeroTab = (tab, moveFocus) => {
+  activeHeroTab = tab;
+  const cmd = heroCmdFor(tab);
+  heroTabs.forEach((btn) => {
+    const on = btn.dataset.heroTab === tab;
+    btn.setAttribute("aria-selected", String(on));
+    btn.setAttribute("tabindex", on ? "0" : "-1");
+    if (on && moveFocus) btn.focus();
+  });
+  if (heroCmdEl) heroCmdEl.textContent = cmd;
+  if (heroCopyBtn) heroCopyBtn.dataset.copy = cmd;
+  if (heroMetaEl) heroMetaEl.innerHTML = d().heroMeta[tab];
+};
+
+if (heroTabs.length) {
+  heroTabs.forEach((tab, idx) => {
+    tab.setAttribute("tabindex", idx === 0 ? "0" : "-1");
+    tab.addEventListener("click", () => renderHeroTab(tab.dataset.heroTab, false));
+    tab.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        renderHeroTab(heroTabs[(idx + 1) % heroTabs.length].dataset.heroTab, true);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        renderHeroTab(heroTabs[(idx - 1 + heroTabs.length) % heroTabs.length].dataset.heroTab, true);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        renderHeroTab(heroTabs[0].dataset.heroTab, true);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        renderHeroTab(heroTabs[heroTabs.length - 1].dataset.heroTab, true);
+      }
+    });
+  });
+  renderHeroTab(activeHeroTab, false);
+}
 
 const themeToggle = document.querySelector("[data-theme-toggle]");
 if (themeToggle) {
@@ -63,7 +143,7 @@ const applyPresetFilter = (group) => {
     if (show) shown += 1;
   });
   if (filterCount) {
-    filterCount.textContent = `Showing ${shown} ${shown === 1 ? "preset" : "presets"}.`;
+    filterCount.textContent = d().showingPresets(shown);
   }
 };
 
@@ -81,6 +161,28 @@ if (presetSearch) {
   });
 }
 
+// Click any preset row to copy its init command
+document.querySelectorAll("[data-preset-copy]").forEach((row) => {
+  row.addEventListener("click", async () => {
+    const id = row.dataset.presetCopy;
+    const cmd = `nyerast init my-thesis --preset ${id}`;
+    const tag = row.querySelector("[data-preset-tag]");
+    try {
+      await navigator.clipboard.writeText(cmd);
+      if (tag) tag.textContent = d().presetCopied;
+      row.classList.add("is-copied");
+    } catch {
+      if (tag) tag.textContent = d().selectCopy;
+    }
+    clearTimeout(row._copyTimer);
+    row._copyTimer = setTimeout(() => {
+      row._copyTimer = null;
+      row.classList.remove("is-copied");
+      if (tag) tag.textContent = tag.dataset.presetTag;
+    }, 1800);
+  });
+});
+
 const asciiEl = document.querySelector("[data-ascii]");
 if (asciiEl) {
   const COLS = 40, ROWS = 20, CHARS = " .:+#";
@@ -90,9 +192,9 @@ if (asciiEl) {
     const rx = 256 + (x - 256) * c - (y - 256) * s;
     const ry = 256 + (x - 256) * s + (y - 256) * c;
     const [p, q, r] = tri;
-    const d = (q[1] - r[1]) * (p[0] - r[0]) + (r[0] - q[0]) * (p[1] - r[1]);
-    const u = ((q[1] - r[1]) * (rx - r[0]) + (r[0] - q[0]) * (ry - r[1])) / d;
-    const v = ((r[1] - p[1]) * (rx - r[0]) + (p[0] - r[0]) * (ry - r[1])) / d;
+    const dval = (q[1] - r[1]) * (p[0] - r[0]) + (r[0] - q[0]) * (p[1] - r[1]);
+    const u = ((q[1] - r[1]) * (rx - r[0]) + (r[0] - q[0]) * (ry - r[1])) / dval;
+    const v = ((r[1] - p[1]) * (rx - r[0]) + (p[0] - r[0]) * (ry - r[1])) / dval;
     return u >= 0 && v >= 0 && u + v <= 1;
   };
   const inside = (x, y, angle) => {
@@ -163,20 +265,15 @@ if (dockLinks.length) {
   });
 }
 
+let renderPipeStage = null;
 const pipe2 = document.querySelector("[data-pipe]");
 if (pipe2) {
-  const outs = [
-    ["[@illich1971]", "Pembelajaran mandiri tidak membutuhkan izin institusi."],
-    ["HEALTHY 100/100", "Typst 0.15 \u00b7 Pandoc 3.7 \u00b7 images resolved \u00b7 citation keys present."],
-    ["\u2713 verified", "Illich, I. (1971) \u2014 DOI metadata matches Crossref."],
-    ["BAB I \u00b7 Pendahuluan", "typeset in Libertinus Serif, DOCX in sync."],
-    ["192 KB + 49 KB", "built in 7.6s \u00b7 doctor 100/100."]
-  ];
   const out = pipe2.querySelector("[data-pipe-out]");
   const buttons = pipe2.querySelectorAll("[data-pipe-stage]");
   const items = pipe2.querySelectorAll(".steps li");
   let current = 0, timer = null, resumeTimer = null, inView = false, pausedByClick = false;
   const render = (i, announce) => {
+    const outs = d().pipeOuts;
     current = i;
     buttons.forEach((x, k) => x.setAttribute("aria-pressed", String(k === i)));
     items.forEach((li, k) => li.classList.toggle("active", k === i));
@@ -188,9 +285,11 @@ if (pipe2) {
       out.append(badge, " " + outs[i][1]);
     }
   };
+  renderPipeStage = () => render(current, false);
+  render(0, false);
   const startLoop = () => {
     if (timer || !inView || pausedByClick || document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    timer = setInterval(() => render((current + 1) % outs.length, false), 2800);
+    timer = setInterval(() => render((current + 1) % d().pipeOuts.length, false), 2800);
   };
   const stopLoop = () => { clearInterval(timer); timer = null; };
   buttons.forEach((b, i) => b.addEventListener("click", () => {
@@ -239,3 +338,14 @@ if (navLinks.length) {
   window.addEventListener("resize", syncNav);
   syncNav();
 }
+
+const syncDynamicLang = () => {
+  syncCopyLabels();
+  if (heroTabs.length) renderHeroTab(activeHeroTab, false);
+  const activeFilter = document.querySelector("[data-filter][aria-pressed='true']");
+  applyPresetFilter(activeFilter ? activeFilter.dataset.filter : "all");
+  if (renderPipeStage) renderPipeStage();
+};
+
+syncDynamicLang();
+if (i18n) i18n.onChange(syncDynamicLang);

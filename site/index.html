@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-i18n-title="title.home">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -15,175 +15,181 @@
 <meta property="og:url" content="https://nyerast.pages.dev/">
 <link rel="icon" href="assets/nyerast-icon.svg" type="image/svg+xml">
 <link rel="preload" href="assets/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="tokens.css?v=38">
-<link rel="stylesheet" href="style.css?v=38">
+<link rel="stylesheet" href="tokens.css?v=39">
+<link rel="stylesheet" href="style.css?v=39">
 <script>try{var t=localStorage.getItem("nyerast-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 <script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Nyerast", "applicationCategory": "DeveloperApplication", "operatingSystem": "Linux, macOS, Windows", "softwareVersion": "0.1.3", "license": "https://opensource.org/licenses/MIT", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}</script>
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a>
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
 <header class="topbar">
   <a class="brand" href="#top" aria-label="Nyerast home">
     <img src="assets/nyerast-icon.svg" alt="" width="24" height="24">
-    <span>nyerast</span>
+    <span>Nyerast</span>
   </a>
   <nav aria-label="Sections">
-    <a href="#how">Pipeline</a>
-    <a href="#presets">Presets</a>
-    <a href="#agents">MCP</a>
-    <a href="#limits">Limits</a>
-    <a href="docs/">Docs</a>
+    <a href="#how" data-i18n="nav.pipeline">Pipeline</a>
+    <a href="#presets" data-i18n="nav.presets">Presets</a>
+    <a href="#agents" data-i18n="nav.mcp">MCP</a>
+    <a href="#limits" data-i18n="nav.limits">Limits</a>
+    <a href="docs/" data-i18n="nav.docs">Docs</a>
     <a href="https://github.com/muadzhdz/nyerast">GitHub <span aria-hidden="true">↗</span></a>
   </nav>
   <div class="top-actions">
+    <button class="lang-toggle" type="button" data-lang-toggle aria-label="Switch language to Indonesian" aria-pressed="false"><span data-lang-opt="en" class="active">EN</span><span class="lang-sep" aria-hidden="true">/</span><span data-lang-opt="id">ID</span></button>
     <button class="theme-toggle" type="button" data-theme-toggle aria-label="Toggle dark mode" aria-pressed="false"><svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
   </div>
 </header>
 
 <main id="main">
   <section class="hero" id="top" aria-labelledby="hero-title">
-    <div class="hero-meta"><span>Markdown → Typst PDF + DOCX</span><span>v0.1.3 · CLI · MCP native</span></div>
+    <div class="hero-meta"><span data-i18n="hero.metaLeft">Markdown → Typst PDF + DOCX</span><span data-i18n="hero.metaRight">v0.1.3 · CLI · MCP native</span></div>
     <div class="hero-copy">
-      <h1 id="hero-title">From manuscript<br>to <span class="accent">published work.</span></h1>
-      <p class="sub">Write your thesis, paper, or skripsi in plain Markdown. Nyerast checks it, verifies the citations, and compiles a formatted PDF and Word document from one source of truth.</p>
+      <h1 id="hero-title" data-i18n-html="hero.title">From manuscript<br>to <span class="accent">published work.</span></h1>
+      <p class="sub" data-i18n="hero.sub">Write your thesis, paper, or skripsi in plain Markdown. Nyerast checks it, verifies the citations, and compiles a formatted PDF and Word document from one source of truth.</p>
       <div class="hero-actions">
         <div class="install-box single">
+          <div class="install-tabs" role="tablist" aria-label="Install method">
+            <button type="button" role="tab" data-hero-tab="npm" aria-selected="true">npm</button>
+            <button type="button" role="tab" data-hero-tab="npx" aria-selected="false">npx</button>
+            <button type="button" role="tab" data-hero-tab="docker" aria-selected="false">docker</button>
+          </div>
           <div class="install-body">
             <span class="prompt" aria-hidden="true">$</span>
-            <code>npm install -g nyerast</code>
-            <button class="copy-btn" type="button" data-copy="npm install -g nyerast"><span data-copy-label role="status">Copy</span></button>
+            <code data-hero-cmd>npm install -g nyerast</code>
+            <button class="copy-btn" type="button" data-copy="npm install -g nyerast" data-hero-copy><span data-copy-label role="status">Copy</span></button>
           </div>
         </div>
-        <a class="hero-link" href="#how">See the pipeline <span aria-hidden="true">↓</span></a>
+        <a class="hero-link" href="#how" data-i18n-html="hero.seePipeline">See the pipeline <span aria-hidden="true">↓</span></a>
       </div>
-      <p class="meta-line">Then run: <code>nyerast init my-thesis --preset thesis</code></p>
+      <p class="meta-line" data-hero-meta>Then run: <code>nyerast init my-thesis --preset thesis</code></p>
     </div>
     <pre class="hero-ascii" data-ascii aria-hidden="true"></pre>
     <div class="hero-strip" aria-label="Nyerast in numbers">
-      <span><strong>18</strong> presets</span>
-      <span><strong>9</strong> MCP tools</span>
-      <span><strong>100/100</strong> doctor</span>
-      <span><strong>7.6s</strong> build</span>
-      <a href="#how">Scroll ↓</a>
+      <span data-i18n-html="hero.strip.presets"><strong>18</strong> presets</span>
+      <span data-i18n-html="hero.strip.mcp"><strong>9</strong> MCP tools</span>
+      <span data-i18n-html="hero.strip.doctor"><strong>100/100</strong> doctor</span>
+      <span data-i18n-html="hero.strip.build"><strong>7.6s</strong> build</span>
+      <a href="#how" data-i18n="hero.strip.scroll">Scroll ↓</a>
     </div>
   </section>
 
   <section class="band" id="how" aria-labelledby="how-title">
     <div class="col">
-      <p class="eyebrow">Pipeline</p>
-      <h2 id="how-title">Checked before it compiles</h2>
-      <p class="intro">Doctor and citation verification are their own commands, so a broken reference is caught before you build, not during. This is a simulated run; click any stage to pause and look closer.</p>
+      <p class="eyebrow" data-i18n="how.eyebrow">Pipeline</p>
+      <h2 id="how-title" data-i18n="how.title">Checked before it compiles</h2>
+      <p class="intro" data-i18n="how.intro">Doctor and citation verification are their own commands, so a broken reference is caught before you build, not during. This is a simulated run; click any stage to pause and look closer.</p>
       <div class="pipe2" data-pipe>
         <ol class="steps">
-          <li class="active"><button type="button" data-pipe-stage="0" aria-pressed="true"><span>01</span>Write</button><p>Chapters stay plain Markdown in a thin workspace.</p><code>nyerast init --preset thesis</code></li>
-          <li><button type="button" data-pipe-stage="1" aria-pressed="false"><span>02</span>Doctor</button><p>Dependencies, syntax, images, and citation keys checked first.</p><code>nyerast doctor</code></li>
-          <li><button type="button" data-pipe-stage="2" aria-pressed="false"><span>03</span>Citations</button><p>DOI metadata verified against Crossref before you build.</p><code>nyerast citations verify</code></li>
-          <li><button type="button" data-pipe-stage="3" aria-pressed="false"><span>04</span>Build</button><p>Typst renders the PDF, Pandoc the DOCX, from one source.</p><code>nyerast build</code></li>
-          <li><button type="button" data-pipe-stage="4" aria-pressed="false"><span>05</span>Deliver</button><p>PDF for submission, DOCX for your supervisor.</p><code>Document.pdf + Document.docx</code></li>
+          <li class="active"><button type="button" data-pipe-stage="0" aria-pressed="true" data-i18n-html="how.s0.btn"><span>01</span>Write</button><p data-i18n="how.s0.desc">Chapters stay plain Markdown in a thin workspace.</p><code>nyerast init --preset thesis</code></li>
+          <li><button type="button" data-pipe-stage="1" aria-pressed="false" data-i18n-html="how.s1.btn"><span>02</span>Doctor</button><p data-i18n="how.s1.desc">Dependencies, syntax, images, and citation keys checked first.</p><code>nyerast doctor</code></li>
+          <li><button type="button" data-pipe-stage="2" aria-pressed="false" data-i18n-html="how.s2.btn"><span>03</span>Citations</button><p data-i18n="how.s2.desc">DOI metadata verified against Crossref before you build.</p><code>nyerast citations verify</code></li>
+          <li><button type="button" data-pipe-stage="3" aria-pressed="false" data-i18n-html="how.s3.btn"><span>04</span>Build</button><p data-i18n="how.s3.desc">Typst renders the PDF, Pandoc the DOCX, from one source.</p><code>nyerast build</code></li>
+          <li><button type="button" data-pipe-stage="4" aria-pressed="false" data-i18n-html="how.s4.btn"><span>05</span>Deliver</button><p data-i18n="how.s4.desc">PDF for submission, DOCX for your supervisor.</p><code>Document.pdf + Document.docx</code></li>
         </ol>
-        <p class="pipe-out" data-pipe-out aria-live="off"><span>[@illich1971]</span> Pembelajaran mandiri tidak membutuhkan izin institusi.</p>
+        <p class="pipe-out" data-pipe-out aria-live="off"><span>[@illich1971]</span> Deschooling Society argues that universal schooling fails self-directed learning.</p>
       </div>
     </div>
   </section>
 
   <section class="band alt" id="receipt" aria-labelledby="receipt-title">
     <div class="col">
-      <p class="eyebrow">Example run</p>
-      <h2 id="receipt-title">Checkable numbers, not claims</h2>
-      <p class="intro">Measured 31 Dec 2026 with nyerast 0.1.3 on the bundled thesis preset, by running doctor, build, and stats. Your manuscript will differ; the checks will not.</p>
+      <p class="eyebrow" data-i18n="receipt.eyebrow">Example run</p>
+      <h2 id="receipt-title" data-i18n="receipt.title">Checkable numbers, not claims</h2>
+      <p class="intro" data-i18n="receipt.intro">Measured 31 Dec 2026 with nyerast 0.1.3 on the bundled thesis preset, by running doctor, build, and stats. Your manuscript will differ; the checks will not.</p>
       <div class="specimen">
         <ul class="tree" aria-label="Project structure">
           <li class="tree-root">my-thesis/</li>
           <li>metadata.yml</li>
           <li>cover.md</li>
-          <li>chapters/ <span>5 files · 974 words</span></li>
+          <li>chapters/ <span data-i18n="receipt.chapters">5 files · 974 words</span></li>
           <li>references.bib</li>
           <li><a class="tree-link" href="assets/sample-thesis.pdf">Document.pdf</a> <span>192 KB · Typst</span></li>
           <li>Document.docx <span>49 KB · Pandoc</span></li>
         </ul>
         <dl class="metrics">
-          <div><dt>Doctor</dt><dd>100/100</dd></div>
-          <div><dt>Build time</dt><dd>7.6s</dd></div>
-          <div><dt>Preset</dt><dd>thesis</dd></div>
-          <div><dt>Outputs</dt><dd>PDF + DOCX</dd></div>
+          <div><dt data-i18n="receipt.m.doctor">Doctor</dt><dd>100/100</dd></div>
+          <div><dt data-i18n="receipt.m.time">Build time</dt><dd data-i18n="receipt.m.timeVal">7.6s</dd></div>
+          <div><dt data-i18n="receipt.m.preset">Preset</dt><dd>thesis</dd></div>
+          <div><dt data-i18n="receipt.m.outputs">Outputs</dt><dd>PDF + DOCX</dd></div>
         </dl>
       </div>
       <div class="specimen-drawer-wrap">
         <details class="specimen-drawer">
-          <summary><span class="drawer-label">Preview compiled pages</span><span class="drawer-meta">Cover · Chapter I</span></summary>
+          <summary><span class="drawer-label" data-i18n="receipt.drawer.label">Preview compiled pages</span><span class="drawer-meta" data-i18n="receipt.drawer.meta">Cover · Chapter I</span></summary>
           <div class="specimen-pages">
             <figure class="specimen-sheet">
               <a href="assets/sample-thesis.pdf"><img src="assets/specimen-cover.webp" alt="Compiled thesis cover page rendered by Nyerast and Typst" width="560" height="791" loading="lazy" decoding="async"></a>
-              <figcaption><span>Cover</span><span>Typst PDF</span></figcaption>
+              <figcaption><span data-i18n="receipt.sheet.cover">Cover</span><span>Typst PDF</span></figcaption>
             </figure>
             <figure class="specimen-sheet">
               <a href="assets/sample-thesis.pdf"><img src="assets/specimen-chapter.webp" alt="Compiled Chapter I page typeset in Libertinus Serif with citations and Arabic page numbering" width="560" height="791" loading="lazy" decoding="async"></a>
-              <figcaption><span>Chapter I · p. 1</span><span>Libertinus Serif</span></figcaption>
+              <figcaption><span data-i18n="receipt.sheet.ch1">Chapter I · p. 1</span><span>Libertinus Serif</span></figcaption>
             </figure>
           </div>
         </details>
-        <a class="specimen-dl" href="assets/sample-thesis.pdf">Open PDF (192 KB) <span aria-hidden="true">↗</span></a>
+        <a class="specimen-dl" href="assets/sample-thesis.pdf" data-i18n-html="receipt.drawer.openPdf">Open PDF (192 KB) <span aria-hidden="true">↗</span></a>
       </div>
     </div>
   </section>
 
   <section class="band" id="presets" aria-labelledby="presets-title">
     <div class="col">
-      <p class="eyebrow">Presets</p>
-      <h2 id="presets-title">18 presets, honestly labeled</h2>
-      <p class="intro">Five global English presets and thirteen Indonesian university and journal presets. A preset is a starting point checked against a guideline, not a guarantee: confirm against your campus's current rules, or scan the guideline PDF with <code>nyerast preset scan</code>.</p>
+      <p class="eyebrow" data-i18n="presets.eyebrow">Presets</p>
+      <h2 id="presets-title" data-i18n="presets.title">18 presets, honestly labeled</h2>
+      <p class="intro" data-i18n-html="presets.intro">Five global English presets and thirteen Indonesian university and journal presets. A preset is a starting point checked against a guideline, not a guarantee: confirm against your campus's current rules, or scan the guideline PDF with <code>nyerast preset scan</code>. Click any preset row to copy its <code>init</code> command.</p>
       <div class="preset-tools">
         <label class="preset-search">
           <span class="sr-only">Search presets</span>
-          <input type="search" data-preset-search placeholder="Search presets — try ui, jurnal, thesis…" autocomplete="off">
+          <input type="search" data-preset-search data-i18n-placeholder="presets.searchPh" placeholder="Search presets — try ui, jurnal, thesis…" autocomplete="off">
         </label>
       </div>
       <div class="filters" role="group" aria-label="Filter presets">
-        <button type="button" data-filter="all" aria-pressed="true">All 18</button>
-        <button type="button" data-filter="global" aria-pressed="false">Global · EN</button>
-        <button type="button" data-filter="id" aria-pressed="false">Indonesia · ID</button>
+        <button type="button" data-filter="all" aria-pressed="true" data-i18n="presets.filterAll">All 18</button>
+        <button type="button" data-filter="global" aria-pressed="false" data-i18n="presets.filterGlobal">Global · EN</button>
+        <button type="button" data-filter="id" aria-pressed="false" data-i18n="presets.filterId">Indonesia · ID</button>
       </div>
       <p class="fine" data-filter-count aria-live="polite">Showing 18 presets.</p>
       <ul class="preset-grid" data-preset-list>
-        <li data-group="global"><code>standard</code><span>General document</span><em>EN</em></li>
-        <li data-group="global"><code>academic-standard</code><span>Academic paper</span><em>EN</em></li>
-        <li data-group="global"><code>thesis</code><span>Thesis</span><em>EN</em></li>
-        <li data-group="global"><code>ieee-paper</code><span>IEEE paper</span><em>EN</em></li>
-        <li data-group="global"><code>apa7-paper</code><span>APA 7 paper</span><em>EN</em></li>
-        <li data-group="id"><code>skripsi-4433</code><span>Skripsi, 4-4-3-3 margins</span><em>ID</em></li>
-        <li data-group="id"><code>ui-skripsi</code><span>Universitas Indonesia</span><em>ID</em></li>
-        <li data-group="id"><code>itb-ta</code><span>Institut Teknologi Bandung</span><em>ID</em></li>
-        <li data-group="id"><code>ugm-skripsi</code><span>Universitas Gadjah Mada</span><em>ID</em></li>
-        <li data-group="id"><code>its-skripsi</code><span>Institut Teknologi Sepuluh Nopember</span><em>ID</em></li>
-        <li data-group="id"><code>unair-skripsi</code><span>Universitas Airlangga</span><em>ID</em></li>
-        <li data-group="id"><code>undip-skripsi</code><span>Universitas Diponegoro</span><em>ID</em></li>
-        <li data-group="id"><code>unpad-skripsi</code><span>Universitas Padjadjaran</span><em>ID</em></li>
-        <li data-group="id"><code>ub-skripsi</code><span>Universitas Brawijaya</span><em>ID</em></li>
-        <li data-group="id"><code>telkom-ta</code><span>Telkom University</span><em>ID</em></li>
-        <li data-group="id"><code>ipb-ppki</code><span>IPB PPKI guideline</span><em>ID</em></li>
-        <li data-group="id"><code>jurnal-standar</code><span>Indonesian journal</span><em>ID</em></li>
-        <li data-group="id"><code>jurnal-uajy</code><span>UAJY journal</span><em>ID</em></li>
+        <li data-group="global"><button type="button" class="preset-row" data-preset-copy="standard"><code>standard</code><span data-i18n="preset.standard">General document</span><em data-preset-tag="EN">EN</em></button></li>
+        <li data-group="global"><button type="button" class="preset-row" data-preset-copy="academic-standard"><code>academic-standard</code><span data-i18n="preset.academic-standard">Academic paper</span><em data-preset-tag="EN">EN</em></button></li>
+        <li data-group="global"><button type="button" class="preset-row" data-preset-copy="thesis"><code>thesis</code><span data-i18n="preset.thesis">Thesis</span><em data-preset-tag="EN">EN</em></button></li>
+        <li data-group="global"><button type="button" class="preset-row" data-preset-copy="ieee-paper"><code>ieee-paper</code><span data-i18n="preset.ieee-paper">IEEE paper</span><em data-preset-tag="EN">EN</em></button></li>
+        <li data-group="global"><button type="button" class="preset-row" data-preset-copy="apa7-paper"><code>apa7-paper</code><span data-i18n="preset.apa7-paper">APA 7 paper</span><em data-preset-tag="EN">EN</em></button></li>
+        <li data-group="id"><button type="button" class="preset-row" data-preset-copy="skripsi-4433"><code>skripsi-4433</code><span data-i18n="preset.skripsi-4433">Skripsi, 4-4-3-3 margins</span><em data-preset-tag="ID">ID</em></button></li>
+        <li data-group="id"><button type="button" class="preset-row" data-preset-copy="ui-skripsi"><code>ui-skripsi</code><span>Universitas Indonesia</span><em data-preset-tag="ID">ID</em></button></li>
+        <li data-group="id"><button type="button" class="preset-row" data-preset-copy="itb-ta"><code>itb-ta</code><span>Institut Teknologi Bandung</span><em data-preset-tag="ID">ID</em></button></li>
+        <li data-group="id"><button type="button" class="preset-row" data-preset-copy="ugm-skripsi"><code>ugm-skripsi</code><span>Universitas Gadjah Mada</span><em data-preset-tag="ID">ID</em></button></li>
+        <li data-group="id"><button type="button" class="preset-row" data-preset-copy="its-skripsi"><code>its-skripsi</code><span>Institut Teknologi Sepuluh Nopember</span><em data-preset-tag="ID">ID</em></button></li>
+        <li data-group="id"><button type="button" class="preset-row" data-preset-copy="unair-skripsi"><code>unair-skripsi</code><span>Universitas Airlangga</span><em data-preset-tag="ID">ID</em></button></li>
+        <li data-group="id"><button type="button" class="preset-row" data-preset-copy="undip-skripsi"><code>undip-skripsi</code><span>Universitas Diponegoro</span><em data-preset-tag="ID">ID</em></button></li>
+        <li data-group="id"><button type="button" class="preset-row" data-preset-copy="unpad-skripsi"><code>unpad-skripsi</code><span>Universitas Padjadjaran</span><em data-preset-tag="ID">ID</em></button></li>
+        <li data-group="id"><button type="button" class="preset-row" data-preset-copy="ub-skripsi"><code>ub-skripsi</code><span>Universitas Brawijaya</span><em data-preset-tag="ID">ID</em></button></li>
+        <li data-group="id"><button type="button" class="preset-row" data-preset-copy="telkom-ta"><code>telkom-ta</code><span>Telkom University</span><em data-preset-tag="ID">ID</em></button></li>
+        <li data-group="id"><button type="button" class="preset-row" data-preset-copy="ipb-ppki"><code>ipb-ppki</code><span data-i18n="preset.ipb-ppki">IPB PPKI guideline</span><em data-preset-tag="ID">ID</em></button></li>
+        <li data-group="id"><button type="button" class="preset-row" data-preset-copy="jurnal-standar"><code>jurnal-standar</code><span data-i18n="preset.jurnal-standar">Indonesian journal</span><em data-preset-tag="ID">ID</em></button></li>
+        <li data-group="id"><button type="button" class="preset-row" data-preset-copy="jurnal-uajy"><code>jurnal-uajy</code><span data-i18n="preset.jurnal-uajy">UAJY journal</span><em data-preset-tag="ID">ID</em></button></li>
       </ul>
     </div>
   </section>
 
   <section class="band alt" id="agents" aria-labelledby="agents-title">
     <div class="col">
-      <p class="eyebrow">Agents</p>
-      <h2 id="agents-title">Run nyerast from your coding agent</h2>
-      <p class="intro">A native MCP server with 9 tools, so an agent scaffolds, checks, verifies citations, and builds through the same commands you would run yourself.</p>
+      <p class="eyebrow" data-i18n="agents.eyebrow">Agents</p>
+      <h2 id="agents-title" data-i18n="agents.title">Run nyerast from your coding agent</h2>
+      <p class="intro" data-i18n="agents.intro">A native MCP server with 9 tools, so an agent scaffolds, checks, verifies citations, and builds through the same commands you would run yourself.</p>
       <div class="trio">
         <div>
-          <h3>Doctor before build</h3>
-          <p><code>nyerast doctor</code> checks dependencies, Markdown syntax, images, and citation keys, with a health score.</p>
+          <h3 data-i18n="agents.c1.h">Doctor before build</h3>
+          <p data-i18n-html="agents.c1.p"><code>nyerast doctor</code> checks dependencies, Markdown syntax, images, and citation keys, with a health score.</p>
         </div>
         <div>
-          <h3>Citations verified</h3>
-          <p><code>nyerast citations verify</code> checks DOI reachability and metadata against Crossref, offline mode included.</p>
+          <h3 data-i18n="agents.c2.h">Citations verified</h3>
+          <p data-i18n-html="agents.c2.p"><code>nyerast citations verify</code> checks DOI reachability and metadata against Crossref, offline mode included.</p>
         </div>
         <div>
-          <h3>Audit and stats</h3>
-          <p>Heuristic writing-pattern checks and document counts, explicitly not an AI detector.</p>
+          <h3 data-i18n="agents.c3.h">Audit and stats</h3>
+          <p data-i18n="agents.c3.p">Heuristic writing-pattern checks and document counts, explicitly not an AI detector.</p>
         </div>
       </div>
       <button class="command" type="button" data-copy="nyerast sync-hosts" aria-label="Copy sync-hosts command">
@@ -191,51 +197,51 @@
         <code>nyerast sync-hosts</code>
         <span class="copy-label" data-copy-label role="status">Copy</span>
       </button>
-      <p class="fine">Registers the MCP server where the host supports it and installs agent skills across Antigravity / Claude Code / Codex / OpenCode / Kiro / Grok. <a href="docs/mcp/">Read the MCP docs</a>.</p>
+      <p class="fine" data-i18n-html="agents.fine">Registers the MCP server where the host supports it and installs agent skills across Antigravity / Claude Code / Codex / OpenCode / Kiro / Grok. <a href="docs/mcp/">Read the MCP docs</a>.</p>
     </div>
   </section>
 
   <section class="band" id="limits" aria-labelledby="limits-title">
     <div class="col">
-      <p class="eyebrow">Honest limits</p>
-      <h2 id="limits-title">Ready, caveats, not yet</h2>
+      <p class="eyebrow" data-i18n="limits.eyebrow">Honest limits</p>
+      <h2 id="limits-title" data-i18n="limits.title">Ready, caveats, not yet</h2>
       <div class="trio tiers">
         <div>
-          <h3><span class="dot full" aria-hidden="true"></span>Ready in v0.1.3</h3>
+          <h3 data-i18n-html="limits.t1.h"><span class="dot full" aria-hidden="true"></span>Ready in v0.1.3</h3>
           <ul>
-            <li>PDF and DOCX from one Markdown source, Linux / macOS / Windows</li>
-            <li>18 presets, English and Indonesian output</li>
-            <li>Doctor, Crossref citation verification, audit, stats, import</li>
-            <li>Native MCP server, 9 tools</li>
-            <li>Docker image and Nix flake toolchains</li>
+            <li data-i18n="limits.t1.l1">PDF and DOCX from one Markdown source, Linux / macOS / Windows</li>
+            <li data-i18n="limits.t1.l2">18 presets, English and Indonesian output</li>
+            <li data-i18n="limits.t1.l3">Doctor, Crossref citation verification, audit, stats, import</li>
+            <li data-i18n="limits.t1.l4">Native MCP server, 9 tools</li>
+            <li data-i18n="limits.t1.l5">Docker image and Nix flake toolchains</li>
           </ul>
         </div>
         <div>
-          <h3><span class="dot half" aria-hidden="true"></span>Works, with caveats</h3>
+          <h3 data-i18n-html="limits.t2.h"><span class="dot half" aria-hidden="true"></span>Works, with caveats</h3>
           <ul>
-            <li>Native build needs Node 18+, Typst 0.14+ (0.15+ recommended), Pandoc 3.7+, Python 3; Docker avoids local installs</li>
-            <li>Presets track guidelines as published; your campus may have moved on</li>
-            <li>PDF import quality depends on markitdown</li>
+            <li data-i18n="limits.t2.l1">Native build needs Node 18+, Typst 0.14+ (0.15+ recommended), Pandoc 3.7+, Python 3; Docker avoids local installs</li>
+            <li data-i18n="limits.t2.l2">Presets track guidelines as published; your campus may have moved on</li>
+            <li data-i18n="limits.t2.l3">PDF import quality depends on markitdown</li>
           </ul>
         </div>
         <div>
-          <h3><span class="dot empty" aria-hidden="true"></span>Not yet</h3>
+          <h3 data-i18n-html="limits.t3.h"><span class="dot empty" aria-hidden="true"></span>Not yet</h3>
           <ul>
-            <li>No hosted editor; your manuscript stays on your machine</li>
-            <li>No guarantee a preset passes your examiner; the checks prove the build, not the verdict</li>
-            <li>Anything not in the current release is not advertised here</li>
+            <li data-i18n="limits.t3.l1">No hosted editor; your manuscript stays on your machine</li>
+            <li data-i18n="limits.t3.l2">No guarantee a preset passes your examiner; the checks prove the build, not the verdict</li>
+            <li data-i18n="limits.t3.l3">Anything not in the current release is not advertised here</li>
           </ul>
         </div>
       </div>
       <div class="notes">
-        <h3>Release log</h3>
+        <h3 data-i18n="notes.h">Release log</h3>
         <ol>
-          <li><time datetime="2026-12-30">2026-12-30</time><strong>v0.1.3</strong><span>First-run fixes: doctor guidance, Docker output ownership, two-path quickstart.</span></li>
-          <li><time datetime="2026-12-26">2026-12-26</time><strong>v0.1.2</strong><span>Docker image on GHCR and Nix setup.</span></li>
-          <li><time datetime="2026-12-25">2026-12-25</time><strong>v0.1.1</strong><span>Typst 0.14 compatibility and doctor version validation.</span></li>
-          <li><time datetime="2026-12-24">2026-12-24</time><strong>v0.1.0</strong><span>Relaunched as nyerast, English-first with native MCP tools.</span></li>
+          <li><time datetime="2026-12-30">2026-12-30</time><strong>v0.1.3</strong><span data-i18n="notes.r1">First-run fixes: doctor guidance, Docker output ownership, two-path quickstart.</span></li>
+          <li><time datetime="2026-12-26">2026-12-26</time><strong>v0.1.2</strong><span data-i18n="notes.r2">Docker image on GHCR and Nix setup.</span></li>
+          <li><time datetime="2026-12-25">2026-12-25</time><strong>v0.1.1</strong><span data-i18n="notes.r3">Typst 0.14 compatibility and doctor version validation.</span></li>
+          <li><time datetime="2026-12-24">2026-12-24</time><strong>v0.1.0</strong><span data-i18n="notes.r4">Relaunched as nyerast, English-first with native MCP tools.</span></li>
         </ol>
-        <p class="fine">Full history in the <a href="https://github.com/muadzhdz/nyerast/blob/main/CHANGELOG.md">CHANGELOG</a>.</p>
+        <p class="fine" data-i18n-html="notes.more">Full history in the <a href="https://github.com/muadzhdz/nyerast/blob/main/CHANGELOG.md">CHANGELOG</a>.</p>
       </div>
     </div>
   </section>
@@ -245,46 +251,47 @@
   <div class="col footer-grid">
     <div class="footer-brand">
       <img src="assets/nyerast-icon.svg" alt="" width="28" height="28">
-      <p>nyerast<br>Markdown in. PDF + DOCX out.</p>
-      <p class="fine">MIT License · Runs locally · Zero dependencies</p>
+      <p data-i18n-html="footer.tag">Nyerast<br>Markdown in. PDF + DOCX out.</p>
+      <p class="fine" data-i18n="footer.fine">MIT License · Runs locally · Zero dependencies</p>
     </div>
     <nav aria-label="Docs">
-      <h3>Docs</h3>
-      <a href="docs/">Overview</a>
-      <a href="docs/commands/">Commands</a>
-      <a href="docs/mcp/">MCP</a>
-      <a href="https://github.com/muadzhdz/nyerast/blob/main/docs/getting-started.md">Getting started</a>
-      <a href="https://github.com/muadzhdz/nyerast/blob/main/docs/syntax-cheatsheet.md">Syntax cheatsheet</a>
-      <a href="https://github.com/muadzhdz/nyerast/blob/main/docs/troubleshooting.md">Troubleshooting</a>
+      <h3 data-i18n="nav.docs">Docs</h3>
+      <a href="docs/" data-i18n="nav.overview">Overview</a>
+      <a href="docs/commands/" data-i18n="nav.commands">Commands</a>
+      <a href="docs/mcp/" data-i18n="nav.mcp">MCP</a>
+      <a href="https://github.com/muadzhdz/nyerast/blob/main/docs/getting-started.md" data-i18n="footer.gettingStarted">Getting started</a>
+      <a href="https://github.com/muadzhdz/nyerast/blob/main/docs/syntax-cheatsheet.md" data-i18n="footer.cheatsheet">Syntax cheatsheet</a>
+      <a href="https://github.com/muadzhdz/nyerast/blob/main/docs/troubleshooting.md" data-i18n="footer.troubleshooting">Troubleshooting</a>
     </nav>
     <nav aria-label="CLI">
       <h3>CLI</h3>
-      <a href="#how">Pipeline</a>
-      <a href="#presets">Presets</a>
-      <a href="#agents">MCP</a>
-      <a href="#limits">Limits</a>
+      <a href="#how" data-i18n="nav.pipeline">Pipeline</a>
+      <a href="#presets" data-i18n="nav.presets">Presets</a>
+      <a href="#agents" data-i18n="nav.mcp">MCP</a>
+      <a href="#limits" data-i18n="nav.limits">Limits</a>
     </nav>
     <nav aria-label="Project">
-      <h3>Project</h3>
+      <h3 data-i18n="nav.project">Project</h3>
       <a href="https://github.com/muadzhdz/nyerast">GitHub</a>
       <a href="https://www.npmjs.com/package/nyerast">npm</a>
-      <a href="https://github.com/muadzhdz/nyerast/releases">Releases</a>
+      <a href="https://github.com/muadzhdz/nyerast/releases" data-i18n="footer.releases">Releases</a>
       <a href="https://ko-fi.com/muadzhdz">Ko-fi</a>
       <a href="https://saweria.co/muadzhdz">Saweria</a>
     </nav>
   </div>
   <div class="col footer-end">
-    <span>nyerast · MIT</span>
-    <a href="#top">Back to top ↑</a>
+    <span>Nyerast · MIT</span>
+    <a href="#top" data-i18n="footer.top">Back to top ↑</a>
   </div>
 </footer>
 <nav class="dock" aria-label="Mobile navigation">
-  <a href="#how" data-dock="how"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h13"/></svg><span>Pipeline</span></a>
-  <a href="#receipt" data-dock="receipt"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM15 3v4h4"/></svg><span>Example</span></a>
-  <a href="#presets" data-dock="presets"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 10h16M4 15h16M4 20h16"/></svg><span>Presets</span></a>
-  <a href="#agents" data-dock="agents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v16h4M16 4h4v16h-4M9 12h6"/></svg><span>MCP</span></a>
-  <a href="docs/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM9 8h6M9 12h6"/></svg><span>Docs</span></a>
+  <a href="#how" data-dock="how"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h13"/></svg><span data-i18n="nav.pipeline">Pipeline</span></a>
+  <a href="#receipt" data-dock="receipt"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM15 3v4h4"/></svg><span data-i18n="nav.example">Example</span></a>
+  <a href="#presets" data-dock="presets"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 10h16M4 15h16M4 20h16"/></svg><span data-i18n="nav.presets">Presets</span></a>
+  <a href="#agents" data-dock="agents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v16h4M16 4h4v16h-4M9 12h6"/></svg><span data-i18n="nav.mcp">MCP</span></a>
+  <a href="docs/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM9 8h6M9 12h6"/></svg><span data-i18n="nav.docs">Docs</span></a>
 </nav>
-<script src="script.js?v=38" defer></script>
+<script src="i18n.js?v=39" defer></script>
+<script src="script.js?v=39" defer></script>
 </body>
 </html>
