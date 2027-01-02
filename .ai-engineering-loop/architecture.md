@@ -1,4 +1,4 @@
-# Project Architecture — Nyerast (`v0.1.3`)
+# Project Architecture — Nyerast (`v0.1.4`)
 
 ## System Overview
 **Nyerast** is a zero-dependency Node.js CLI and native **Model Context Protocol (MCP)** stdio server that compiles modular academic Markdown workspaces into publication-ready **PDF (Typst 0.14+, 0.15+ recommended)** and **Microsoft Word (Pandoc 3.7+ + Lua + ElementTree OpenXML DOCX)** across Linux, macOS, and Windows, paired with Docker/Nix toolchains and a static bilingual website (`site/`).
