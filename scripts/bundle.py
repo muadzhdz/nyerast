@@ -87,7 +87,7 @@ def main():
     for f in sorted(glob.glob("chapters/*.md")):
         files_to_pack.append(f)
 
-    for img_dir in ("gambar", "images"):
+    for img_dir in ("images", "gambar"):
         if os.path.isdir(img_dir):
             for f in sorted(glob.glob(os.path.join(img_dir, "**", "*"), recursive=True)):
                 if os.path.isfile(f):

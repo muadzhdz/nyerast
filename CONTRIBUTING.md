@@ -15,7 +15,7 @@ Thank you for contributing to **Nyerast**. We welcome bug fixes, global or insti
    ```sh
    git checkout -b feat/your-feature-name
    ```
-3. **Edit canonical source files only** (`lib/`, `bin/`, `scripts/`, `presets/`, `locales/`, `templates/default/`, `docs/`). Never edit generated mirrors inside `.agents/skills/nyerast/` directly.
+3. **Edit canonical source files only** (`lib/`, `bin/`, `scripts/`, `presets/`, `locales/`, `templates/default/`, `docs/`, `site/`). Never edit generated mirrors inside `.agents/skills/nyerast/` directly.
 4. **Synchronize internal agent resources** after modifying canonical docs, scripts, presets, locales, or templates:
    ```sh
    node -e "require('./lib/sync-hosts').syncInternalResources(process.cwd())"
@@ -28,7 +28,7 @@ Thank you for contributing to **Nyerast**. We welcome bug fixes, global or insti
    nix develop --command bash -lc './tests/test.sh && node tests/test_engine.js && node tests/test_mcp.js && ./examples/build_examples.sh'
    npm pack --dry-run
    ```
-6. **Commit and open a Pull Request** targeting `main`. Do not include personal coursework or private thesis drafts in upstream PRs.
+6. **Use clean Conventional Commits** (`feat:`, `fix:`, `docs:`, `chore:`, `test:`, `refactor:`) and open a Pull Request targeting `main`. The `main` branch enforces Pull Requests and 4/4 required CI status checks. Do not include personal coursework or private thesis drafts in upstream PRs.
 
 ---
 
@@ -55,9 +55,11 @@ Review [AGENTS.md](AGENTS.md) before modifying code:
 ### 2. Adding a Document Locale (`locales/doc/<lang>.yml`)
 - Copy `locales/doc/en.yml` to `locales/doc/<code>.yml`, translate all 18 label keys, register the code in `lib/build.js` allowlist + `docs/metadata.schema.json` + `scripts/validate-preset.py`, and add engine tests verifying PDF and DOCX output labels.
 
-### 3. Improving Documentation & AI Authoring Rules
-- Keep all canonical documentation in clear, concise, slop-free English (see [docs/prompt.md](docs/prompt.md)).
-- Run `syncInternalResources` after editing any file under `docs/`.
+### 3. Improving Documentation, Templates & Static Website (`site/`)
+- Keep all canonical documentation in clear, concise, technical English (see [docs/prompt.md](docs/prompt.md)).
+- Place new template image defaults under `templates/default/images/` (legacy `gambar/` remains supported for backward compatibility).
+- Run `syncInternalResources` after editing any file under `docs/`, `scripts/`, `locales/`, `presets/`, or `templates/default/`.
+- For changes under `site/` (deployed automatically to Cloudflare Pages on merge to `main`), keep the static zero-dependency architecture intact, verify `node --check` on JS files, preserve the inline theme script's CSP SHA-256 hash in `site/_headers`, and keep `site/i18n.js` EN/ID keys in sync.
 
 ---
 

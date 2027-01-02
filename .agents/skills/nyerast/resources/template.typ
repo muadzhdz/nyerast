@@ -50,11 +50,14 @@ $else$
 $endif$
 
 $if(line_spacing)$
-#set par(justify: true, leading: $line_spacing$, first-line-indent: $if(first_line_indent)$$first_line_indent$$else$1.25cm$endif$)
+#set par(justify: true, leading: $line_spacing$, first-line-indent: (amount: $if(first_line_indent)$$first_line_indent$$else$1.25cm$endif$, all: true))
 $else$
-#set par(justify: true, leading: 0.75em, first-line-indent: 1.25cm)
+#set par(justify: true, leading: 0.75em, first-line-indent: (amount: 1.25cm, all: true))
 $endif$
 #show bibliography: set par(hanging-indent: $if(first_line_indent)$$first_line_indent$$else$1.25cm$endif$, first-line-indent: 0cm)
+#show outline: set par(first-line-indent: 0cm)
+#show table: set par(first-line-indent: 0cm)
+#show figure: set par(first-line-indent: 0cm)
 
 #let raw-prefix = if is-journal { "" } else { "$if(has_explicit_chapter_prefix)$$resolved_chapter_prefix$$else$$if(heading_chapter_prefix)$$heading_chapter_prefix$$else$$if(default_chapter_prefix)$$default_chapter_prefix$$else$CHAPTER $endif$$endif$$endif$" }
 #let chapter-prefix = if raw-prefix == "" {
@@ -132,6 +135,7 @@ $endif$
   ] else [
     #pagebreak(weak: true)
     #align(center)[
+      #set par(first-line-indent: 0cm)
       #block(inset: (top: 0.5em, bottom: 1.8em))[
         #text(size: 14pt, weight: "bold")[
           #if it.numbering != none [
@@ -157,21 +161,18 @@ $endif$
 
 #show heading.where(level: 2): it => {
   block(above: 1.0em, below: 0.5em)[
+    #set par(first-line-indent: 0cm)
     #text(size: if is-journal { 10.5pt } else { 12pt }, weight: "bold")[#it]
   ]
-  par[]
 }
 
 #show heading.where(level: 3): it => {
   block(above: 0.8em, below: 0.4em)[
+    #set par(first-line-indent: 0cm)
     #text(size: if is-journal { 10pt } else { 12pt }, weight: "bold")[#it]
   ]
-  par[]
 }
 
-#show figure: it => it + par[]
-#show list: it => it + par[]
-#show enum: it => it + par[]
 #show quote: it => {
   block(
     fill: rgb("#f3f4f6"),
@@ -181,11 +182,10 @@ $endif$
     width: 100%,
   )[
     #set text(size: 10.5pt, style: "italic")
-    #set par(justify: true, leading: 0.65em)
+    #set par(justify: true, leading: 0.65em, first-line-indent: 0cm)
     #it.body
   ]
 }
-#show table: it => it + par[]
 #show raw.where(block: true): it => {
   block(
     fill: rgb("#f8f9fa"),
@@ -195,7 +195,7 @@ $endif$
     width: 100%,
   )[
     #set text(font: "DejaVu Sans Mono", size: 8.5pt)
-    #set par(justify: false, leading: 0.55em)
+    #set par(justify: false, leading: 0.55em, first-line-indent: 0cm)
     #it
   ]
 }
@@ -278,6 +278,7 @@ $endif$
 #if is-journal [
   #v(0.4cm)
   #align(center)[
+    #set par(first-line-indent: 0cm)
     #text(size: 14pt, weight: "bold")[#title-lines]
     #v(0.5cm)
     #text(size: 11pt, weight: "bold")[
@@ -338,6 +339,7 @@ $endif$
   $endif$
 ] else [
 #page(numbering: none)[
+#set par(first-line-indent: 0cm)
 #v(1cm)
 #align(center)[
   #text(size: 14pt, weight: "bold")[#title-lines]

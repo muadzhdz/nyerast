@@ -1,7 +1,7 @@
-# Project Architecture — Nyerast (`v0.1.0`)
+# Project Architecture — Nyerast (`v0.1.3`)
 
 ## System Overview
-**Nyerast** is a zero-dependency Node.js CLI and native **Model Context Protocol (MCP)** stdio server that compiles modular academic Markdown workspaces into publication-ready **PDF (Typst 0.15+)** and **Microsoft Word (Pandoc 3.7+ + Lua + ElementTree OpenXML DOCX)** across Linux, macOS, and Windows.
+**Nyerast** is a zero-dependency Node.js CLI and native **Model Context Protocol (MCP)** stdio server that compiles modular academic Markdown workspaces into publication-ready **PDF (Typst 0.14+, 0.15+ recommended)** and **Microsoft Word (Pandoc 3.7+ + Lua + ElementTree OpenXML DOCX)** across Linux, macOS, and Windows, paired with Docker/Nix toolchains and a static bilingual website (`site/`).
 
 ## Component Map & Boundaries
 ```text
@@ -36,8 +36,9 @@ Python Standard-Library Utilities (scripts/)
 Canonical Content & Styling Assets (Single Source of Truth)
   locales/doc/{en,id}.yml     -> Document localization bundles (strict allowlist)
   presets/*.yml               -> 18 presets (5 global EN + 13 Indonesian regional ID)
-  templates/default/          -> template.typ, docx.lua, reference.docx, apa.csl, ieee.csl, cover.md, metadata.yml
-  docs/                       -> Authoring prompt (4-pass Humanizer), metadata.schema.json, reference docs
+  templates/default/          -> template.typ, docx.lua, reference.docx, apa.csl, ieee.csl, cover.md, metadata.yml, images/
+  docs/                       -> Authoring prompt (4-pass academic refinement), metadata.schema.json, reference docs
+  site/                       -> Static zero-dependency Cloudflare Pages website & docs (strict CSP in site/_headers)
   .agents/skills/nyerast/     -> Generated mirror synced via lib/sync-hosts.js:syncInternalResources()
 ```
 

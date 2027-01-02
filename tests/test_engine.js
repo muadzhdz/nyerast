@@ -1372,6 +1372,49 @@ async function runTests() {
     assert.ok(cleanedCodexToml.includes("# User Codex config"), "Codex TOML comments must survive uninstall");
     console.log("  ✔ [Audit] Security hardening, symlink guards, Windows viewer, clean --help, and Codex CLI sync/uninstall passed");
 
+    const imgInitDir = path.join(tmpRoot, "init-images-check");
+    const imgInitRes = initMod.initProject({ targetDir: imgInitDir, preset: "thesis", silent: true });
+    assert.strictEqual(imgInitRes.success, true);
+    assert.strictEqual(fs.existsSync(path.join(imgInitDir, "images")), true, "init must scaffold images/ directory");
+    assert.strictEqual(fs.existsSync(path.join(imgInitDir, "gambar")), false, "init must not scaffold legacy gambar/ directory");
+
+    const legacyGambarDir = path.join(tmpRoot, "legacy-gambar-compat");
+    initMod.initProject({ targetDir: legacyGambarDir, preset: "standard", silent: true });
+    fs.rmSync(path.join(legacyGambarDir, "images"), { recursive: true, force: true });
+    fs.mkdirSync(path.join(legacyGambarDir, "gambar"), { recursive: true });
+    fs.writeFileSync(path.join(legacyGambarDir, "gambar/legacy.txt"), "ok", "utf8");
+    const legacyStage = path.join(tmpRoot, "legacy-gambar-stage");
+    buildMod.prepareWorkspace(legacyGambarDir, legacyStage, "pdf");
+    assert.strictEqual(fs.existsSync(path.join(legacyStage, "gambar/legacy.txt")), true, "build must keep legacy gambar/ compatibility");
+
+    const idDoctorInitDir = path.join(tmpRoot, "init-id-doctor-check");
+    const idDoctorInitRes = initMod.initProject({ targetDir: idDoctorInitDir, preset: "ui-skripsi", silent: true });
+    assert.strictEqual(idDoctorInitRes.success, true);
+    const idDocRes = runCli(["doctor", idDoctorInitDir, "--json"]);
+    assert.strictEqual(idDocRes.status, 0);
+    const idDocJson = JSON.parse(idDocRes.stdout);
+    assert.strictEqual(idDocJson.score, 100, "Indonesian starter preset must score 100/100 in doctor");
+    assert.strictEqual(idDocJson.citations.orphan_keys.length, 0, "Indonesian starter preset must have zero orphan citations");
+
+    const pdftotextProbe = spawnSync("pdftotext", ["-v"], { encoding: "utf8" });
+    if (!pdftotextProbe.error) {
+      for (const blankPreset of ["thesis", "apa7-paper"]) {
+        const bpDir = path.join(tmpRoot, "blank-check-" + blankPreset);
+        initMod.initProject({ targetDir: bpDir, preset: blankPreset, silent: true });
+        buildMod.buildPdf(bpDir);
+        const ptOut = spawnSync("pdftotext", [path.join(bpDir, "Document.pdf"), "-"], { encoding: "utf8" });
+        assert.strictEqual(ptOut.status, 0);
+        const pages = ptOut.stdout.split("\f").slice(0, -1);
+        assert.ok(pages.length >= 5, blankPreset + " must produce multi-page PDF");
+        for (let idx = 0; idx < pages.length; idx++) {
+          const compact = pages[idx].replace(/\s+/g, "");
+          const isBlank = compact === "" || /^(\d+|[ivxlc]+)$/i.test(compact);
+          assert.strictEqual(isBlank, false, blankPreset + " page " + (idx + 1) + " must not be blank");
+        }
+      }
+    }
+    console.log("  ✔ [Audit] Default images/ scaffold, legacy gambar/ fallback, ID doctor 100/100, and zero-blank-page checks passed");
+
     console.log("\nAll Nyerast engine and CLI tests passed!");
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
