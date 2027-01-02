@@ -17,7 +17,7 @@ const d = () => (i18n ? i18n.d() : {
     ["HEALTHY 100/100", "Typst 0.15 \u00b7 Pandoc 3.7 \u00b7 images resolved \u00b7 citation keys present."],
     ["\u2713 verified", "Illich, I. (1971) \u2014 DOI metadata matches Crossref."],
     ["CHAPTER I \u00b7 Introduction", "typeset in Libertinus Serif, DOCX in sync."],
-    ["192 KB + 49 KB", "built in 7.6s \u00b7 doctor 100/100."]
+    ["189 KB + 49 KB", "built in 7.6s \u00b7 doctor 100/100."]
   ]
 });
 

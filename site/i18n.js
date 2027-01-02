@@ -256,7 +256,7 @@
         ["HEALTHY 100/100", "Typst 0.15 \u00b7 Pandoc 3.7 \u00b7 images resolved \u00b7 citation keys present."],
         ["\u2713 verified", "Illich, I. (1971) \u2014 DOI metadata matches Crossref."],
         ["CHAPTER I \u00b7 Introduction", "typeset in Libertinus Serif, DOCX in sync."],
-        ["192 KB + 49 KB", "built in 7.6s \u00b7 doctor 100/100."]
+        ["189 KB + 49 KB", "built in 7.6s \u00b7 doctor 100/100."]
       ],
       tocLabel: "Contents",
       noResults: "No results",
@@ -266,26 +266,24 @@
         root: "my-thesis/",
         chapters: "5 files \u00b7 974 words",
         pdfHref: "assets/sample-thesis-en.pdf",
-        pdfSize: "192 KB \u00b7 Typst",
+        pdfSize: "189 KB \u00b7 Typst",
         docxSize: "49 KB \u00b7 Pandoc",
         preset: "thesis",
-        drawerMeta: "11 pages \u00b7 Cover \u2192 References",
-        openPdf: "Open PDF (192 KB)",
-        scrollHint: "Scroll sideways to inspect all 11 pages",
+        drawerMeta: "9 pages \u00b7 Cover \u2192 References",
+        openPdf: "Open PDF (189 KB)",
+        scrollHint: "Scroll sideways to inspect all 9 pages",
         prevAria: "Previous pages",
         nextAria: "Next pages",
         pages: [
           ["assets/specimen/en-01.webp", "Cover"],
           ["assets/specimen/en-02.webp", "Preface"],
           ["assets/specimen/en-03.webp", "Table of Contents"],
-          ["assets/specimen/en-04.webp", "Chapter I \u00b7 Intro"],
-          ["assets/specimen/en-05.webp", "Chapter I \u00b7 Scope"],
-          ["assets/specimen/en-06.webp", "Chapter II \u00b7 Literature"],
-          ["assets/specimen/en-07.webp", "Chapter III \u00b7 Methods"],
-          ["assets/specimen/en-08.webp", "Chapter III \u00b7 Diagram"],
-          ["assets/specimen/en-09.webp", "Chapter IV \u00b7 Results"],
-          ["assets/specimen/en-10.webp", "Chapter V \u00b7 Conclusion"],
-          ["assets/specimen/en-11.webp", "References"]
+          ["assets/specimen/en-04.webp", "Chapter I \u00b7 Introduction"],
+          ["assets/specimen/en-05.webp", "Chapter II \u00b7 Literature"],
+          ["assets/specimen/en-06.webp", "Chapter III \u00b7 Methodology"],
+          ["assets/specimen/en-07.webp", "Chapter IV \u00b7 Results"],
+          ["assets/specimen/en-08.webp", "Chapter V \u00b7 Conclusion"],
+          ["assets/specimen/en-09.webp", "References"]
         ]
       }
     },
@@ -306,7 +304,7 @@
         ["HEALTHY 100/100", "Typst 0.15 \u00b7 Pandoc 3.7 \u00b7 gambar valid \u00b7 semua kunci sitasi cocok."],
         ["\u2713 terverifikasi", "Illich, I. (1971) \u2014 metadata DOI cocok dengan Crossref."],
         ["BAB I \u00b7 Pendahuluan", "tersusun dalam Libertinus Serif, DOCX sinkron."],
-        ["192 KB + 49 KB", "selesai dalam 7,6 dtk \u00b7 doctor 100/100."]
+        ["176 KB + 47 KB", "selesai dalam 7,6 dtk \u00b7 doctor 100/100."]
       ],
       tocLabel: "Daftar isi",
       noResults: "Tidak ada hasil",
