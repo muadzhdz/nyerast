@@ -113,8 +113,16 @@ _nyerast() {
                 setup)
                     _arguments '--docker[Show Docker instructions]' '--nix[Show Nix instructions]'
                     ;;
-                build|pdf|docx|view|watch|clean|bundle)
-                    _files -/
+                build|pdf|docx)
+                    _arguments \
+                        '--docker[Build inside the published Docker image]' \
+                        '(-h --help)'{-h,--help}'[Show command help]' \
+                        '*:directory:_files -/'
+                    ;;
+                view|watch|clean|bundle)
+                    _arguments \
+                        '(-h --help)'{-h,--help}'[Show command help]' \
+                        '*:directory:_files -/'
                     ;;
             esac
             ;;
