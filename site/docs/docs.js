@@ -97,18 +97,20 @@ if (overlay && input) {
     if (e.key === "Escape" && !overlay.hidden) closeSearch();
   });
   overlay.addEventListener("keydown", (e) => {
-    const focusables = [input, ...(results ? results.querySelectorAll("a") : [])];
-    if (!focusables.length) return;
-    const idx = focusables.indexOf(document.activeElement);
+    const resultLinks = results ? [...results.querySelectorAll("a")] : [];
+    const arrowFocusables = [input, ...resultLinks];
+    const tabFocusables = [input, ...(closeBtn ? [closeBtn] : []), ...resultLinks];
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      focusables[(idx + 1) % focusables.length].focus();
+      const idx = arrowFocusables.indexOf(document.activeElement);
+      arrowFocusables[(idx + 1) % arrowFocusables.length].focus();
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      focusables[(idx - 1 + focusables.length) % focusables.length].focus();
+      const idx = arrowFocusables.indexOf(document.activeElement);
+      arrowFocusables[(idx - 1 + arrowFocusables.length) % arrowFocusables.length].focus();
     } else if (e.key === "Tab") {
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
+      const first = tabFocusables[0];
+      const last = tabFocusables[tabFocusables.length - 1];
       if (e.shiftKey && document.activeElement === first) {
         e.preventDefault();
         last.focus();
@@ -231,3 +233,34 @@ if (docCopy) {
     docCopy._copyTimer = setTimeout(() => { docCopyLabel.textContent = "Copy"; }, 2000);
   });
 }
+
+document.querySelectorAll(".docs-main pre").forEach((pre) => {
+  if (pre.id === "install-panel" || pre.closest(".install-tabs-box")) return;
+  const code = pre.querySelector("code");
+  if (!code) return;
+  const text = code.textContent.trim();
+  if (!text) return;
+  const wrap = document.createElement("div");
+  wrap.className = "code-wrap";
+  pre.parentNode.insertBefore(wrap, pre);
+  wrap.appendChild(pre);
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "code-copy";
+  btn.setAttribute("aria-label", "Copy code snippet");
+  const label = document.createElement("span");
+  label.setAttribute("role", "status");
+  label.textContent = "Copy";
+  btn.appendChild(label);
+  btn.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      label.textContent = "Copied";
+    } catch {
+      label.textContent = "Select + copy";
+    }
+    clearTimeout(btn._copyTimer);
+    btn._copyTimer = setTimeout(() => { label.textContent = "Copy"; }, 2000);
+  });
+  wrap.appendChild(btn);
+});
